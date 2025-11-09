@@ -3,6 +3,12 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'dart:async';
 
+// ============================================================================
+// BLE-ONLY VERSION - NO FIREBASE
+// This version lets you test BLE provisioning without Firebase build issues
+// Add Firebase back after BLE works!
+// ============================================================================
+
 void main() {
   runApp(const SmartPlantMonitorApp());
 }
@@ -52,16 +58,14 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
   }
 
   Future<void> _checkPermissions() async {
-    // Request necessary permissions
-    if (await Permission.bluetoothScan.isDenied) {
-      await Permission.bluetoothScan.request();
-    }
-    if (await Permission.bluetoothConnect.isDenied) {
-      await Permission.bluetoothConnect.request();
-    }
-    if (await Permission.location.isDenied) {
-      await Permission.location.request();
-    }
+    // Request necessary permissions for iOS
+    Map<Permission, PermissionStatus> statuses = await [
+      Permission.bluetooth,
+      Permission.bluetoothScan,
+      Permission.bluetoothConnect,
+    ].request();
+    
+    debugPrint('Bluetooth permissions: $statuses');
   }
 
   Future<void> _startScan() async {
@@ -71,30 +75,52 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     });
 
     try {
-      // Start scanning
+      debugPrint('🔍 Starting BLE scan...');
+      
+      // Start scanning (iOS-compatible)
       await FlutterBluePlus.startScan(
-        timeout: const Duration(seconds: 10),
+        timeout: const Duration(seconds: 15),
       );
 
       // Listen to scan results
       _scanSubscription = FlutterBluePlus.scanResults.listen((results) {
+        debugPrint('📡 Found ${results.length} devices');
+        
         setState(() {
           _scanResults = results
               .where((r) => r.device.platformName.startsWith('PlantSensor_'))
               .toList();
         });
+        
+        if (_scanResults.isNotEmpty) {
+          debugPrint('✅ Found PlantSensor devices: ${_scanResults.length}');
+        }
       });
 
       // Auto-stop after timeout
-      await Future.delayed(const Duration(seconds: 10));
+      await Future.delayed(const Duration(seconds: 15));
       await FlutterBluePlus.stopScan();
+      
+      debugPrint('🛑 Scan complete. Found ${_scanResults.length} plant sensors');
     } catch (e) {
-      debugPrint('Error scanning: $e');
+      debugPrint('❌ Error scanning: $e');
+      _showError('Scanning failed: $e');
     }
 
     setState(() {
       _isScanning = false;
     });
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.red,
+        duration: const Duration(seconds: 5),
+      ),
+    );
   }
 
   @override
@@ -106,6 +132,24 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
       ),
       body: Column(
         children: [
+          // Info banner
+          Container(
+            color: Colors.blue[50],
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Icon(Icons.info_outline, color: Colors.blue[700]),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'BLE-only test version. Make sure ESP32 is in Setup Mode!',
+                    style: TextStyle(color: Colors.blue[900]),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
           // Scan Button
           Padding(
             padding: const EdgeInsets.all(16.0),
@@ -154,7 +198,15 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
                         if (!_isScanning) ...[
                           const SizedBox(height: 8),
                           Text(
-                            'Make sure your sensor is powered on',
+                            'Make sure your ESP32 is powered on',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Colors.grey[500],
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'and in Setup Mode (BLE advertising)',
                             style: TextStyle(
                               fontSize: 14,
                               color: Colors.grey[500],
@@ -217,6 +269,12 @@ class DeviceTile extends StatelessWidget {
     return Icons.signal_cellular_alt_1_bar;
   }
 
+  Color get signalColor {
+    if (rssi > -60) return Colors.green;
+    if (rssi > -70) return Colors.orange;
+    return Colors.red;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Card(
@@ -246,7 +304,7 @@ class DeviceTile extends StatelessWidget {
         trailing: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(signalIcon, color: Colors.grey[600]),
+            Icon(signalIcon, color: signalColor),
             Text(
               '$rssi dBm',
               style: TextStyle(fontSize: 10, color: Colors.grey[600]),
@@ -276,6 +334,19 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
   final _ssidController = TextEditingController();
   final _passwordController = TextEditingController();
   final _deviceNameController = TextEditingController(text: 'My Plant');
+
+  bool _matchesUuid(String receivedUuid, String expectedFullUuid) {
+  receivedUuid = receivedUuid.toLowerCase().replaceAll('-', '');
+  expectedFullUuid = expectedFullUuid.toLowerCase().replaceAll('-', '');
+    
+  if (receivedUuid == expectedFullUuid) return true;
+    
+  if (receivedUuid.length == 4) {
+    String shortFromFull = expectedFullUuid.substring(4, 8);
+    return receivedUuid == shortFromFull;
+  }
+    return false;
+  }
 
   bool _isConnecting = false;
   bool _isProvisioning = false;
@@ -308,8 +379,15 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
     });
 
     try {
+      debugPrint('🔌 Connecting to ${widget.device.platformName}...');
+      
       // Connect to device
-      await widget.device.connect(timeout: const Duration(seconds: 15));
+      await widget.device.connect(
+        timeout: const Duration(seconds: 20),
+        autoConnect: false,
+      );
+
+      debugPrint('✅ Connected! Discovering services...');
 
       setState(() {
         _statusMessage = 'Discovering services...';
@@ -317,19 +395,21 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
       // Discover services
       List<BluetoothService> services = await widget.device.discoverServices();
+      debugPrint('📋 Found ${services.length} services');
 
       // Find our service
       BluetoothService? plantService;
       for (var service in services) {
-        if (service.uuid.toString().toLowerCase() ==
-            SERVICE_UUID.toLowerCase()) {
+        debugPrint('   Service: ${service.uuid}');
+        if (_matchesUuid(service.uuid.toString(), SERVICE_UUID)) {
           plantService = service;
+          debugPrint('✅ Found plant sensor service!');
           break;
         }
       }
 
       if (plantService == null) {
-        throw Exception('Plant sensor service not found');
+        throw Exception('Plant sensor service not found. Is ESP32 in Setup Mode?');
       }
 
       setState(() {
@@ -341,29 +421,37 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
       BluetoothCharacteristic? ssidChar, passChar, nameChar, provChar;
 
       for (var char in plantService.characteristics) {
-        final uuid = char.uuid.toString().toLowerCase();
-        if (uuid == CHAR_UUID_SSID.toLowerCase()) ssidChar = char;
-        if (uuid == CHAR_UUID_PASS.toLowerCase()) passChar = char;
-        if (uuid == CHAR_UUID_NAME.toLowerCase()) nameChar = char;
-        if (uuid == CHAR_UUID_PROV.toLowerCase()) provChar = char;
+        final charUuid = char.uuid.toString().toLowerCase();
+        debugPrint('   Characteristic: $charUuid');
+        if (_matchesUuid(charUuid, CHAR_UUID_SSID)) ssidChar = char;
+        if (_matchesUuid(charUuid, CHAR_UUID_PASS)) passChar = char;
+        if (_matchesUuid(charUuid, CHAR_UUID_NAME)) nameChar = char;
+        if (_matchesUuid(charUuid, CHAR_UUID_PROV)) provChar = char;
       }
 
       // Send SSID
       if (ssidChar != null) {
-        await ssidChar.write(_ssidController.text.codeUnits);
-        await Future.delayed(const Duration(milliseconds: 200));
+        debugPrint('📤 Sending SSID: ${_ssidController.text}');
+        await ssidChar.write(_ssidController.text.codeUnits, withoutResponse: false);
+        await Future.delayed(const Duration(milliseconds: 300));
+      } else {
+        throw Exception('SSID characteristic not found');
       }
 
       // Send Password
       if (passChar != null) {
-        await passChar.write(_passwordController.text.codeUnits);
-        await Future.delayed(const Duration(milliseconds: 200));
+        debugPrint('📤 Sending password (length: ${_passwordController.text.length})');
+        await passChar.write(_passwordController.text.codeUnits, withoutResponse: false);
+        await Future.delayed(const Duration(milliseconds: 300));
+      } else {
+        throw Exception('Password characteristic not found');
       }
 
       // Send Device Name
       if (nameChar != null) {
-        await nameChar.write(_deviceNameController.text.codeUnits);
-        await Future.delayed(const Duration(milliseconds: 200));
+        debugPrint('📤 Sending device name: ${_deviceNameController.text}');
+        await nameChar.write(_deviceNameController.text.codeUnits, withoutResponse: false);
+        await Future.delayed(const Duration(milliseconds: 300));
       }
 
       setState(() {
@@ -372,9 +460,14 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
       // Send Provision Complete signal
       if (provChar != null) {
-        await provChar.write([0x01]); // Send "1"
+        debugPrint('📤 Sending provision complete signal');
+        await provChar.write([0x01], withoutResponse: false);
         await Future.delayed(const Duration(milliseconds: 500));
+      } else {
+        throw Exception('Provision characteristic not found');
       }
+
+      debugPrint('✅ Provisioning complete!');
 
       setState(() {
         _statusMessage = 'Success! Sensor is connecting to WiFi...';
@@ -388,8 +481,12 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
         _showSuccessDialog();
       }
     } catch (e) {
-      debugPrint('Provisioning error: $e');
-      _showError('Failed to provision device: $e');
+      debugPrint('❌ Provisioning error: $e');
+      _showError('Failed: $e');
+      
+      try {
+        await widget.device.disconnect();
+      } catch (_) {}
     } finally {
       setState(() {
         _isConnecting = false;
@@ -404,6 +501,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
       SnackBar(
         content: Text(message),
         backgroundColor: Colors.red,
+        duration: const Duration(seconds: 5),
       ),
     );
     setState(() {
@@ -428,21 +526,24 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Your sensor has been configured and is connecting to WiFi.',
+              'Your sensor has been configured!',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
             const SizedBox(height: 16),
-            Text(
-              'Device: ${_deviceNameController.text}',
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
+            Text('Device: ${_deviceNameController.text}'),
             Text('Network: ${_ssidController.text}'),
+            const SizedBox(height: 16),
+            const Text(
+              '💡 Check your ESP32 Serial Monitor to confirm WiFi connection.',
+              style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic),
+            ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () {
-              Navigator.of(context).pop(); // Close dialog
-              Navigator.of(context).pop(); // Return to scan screen
+              Navigator.of(context).pop();
+              Navigator.of(context).pop();
             },
             child: const Text('Done'),
           ),
@@ -497,10 +598,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
             // Device Name
             const Text(
               'Device Name',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -514,13 +612,10 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
             const SizedBox(height: 24),
 
-            // WiFi Credentials
+            // WiFi Network
             const Text(
               'WiFi Network',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -534,6 +629,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
             const SizedBox(height: 16),
 
+            // WiFi Password
             TextField(
               controller: _passwordController,
               obscureText: true,
@@ -546,18 +642,14 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
             const SizedBox(height: 32),
 
-            // Provision Button
+            // Connect Button
             SizedBox(
               width: double.infinity,
               height: 50,
               child: ElevatedButton(
-                onPressed: (_isConnecting || _isProvisioning)
-                    ? null
-                    : _provisionDevice,
+                onPressed: (_isConnecting || _isProvisioning) ? null : _provisionDevice,
                 child: Text(
-                  _isConnecting || _isProvisioning
-                      ? 'Connecting...'
-                      : 'Connect Sensor',
+                  _isConnecting || _isProvisioning ? 'Connecting...' : 'Connect Sensor',
                   style: const TextStyle(fontSize: 16),
                 ),
               ),
@@ -565,13 +657,37 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
             const SizedBox(height: 16),
 
-            // Help Text
-            Text(
-              '💡 Make sure your phone is connected to the WiFi network you want to use.',
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.grey[600],
-                fontStyle: FontStyle.italic,
+            // Help text
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.blue[50],
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.info_outline, size: 20, color: Colors.blue[700]),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Testing Tips:',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Colors.blue[900],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '• Make sure ESP32 shows "BLE advertising" in Serial Monitor\n'
+                    '• Enter your 2.4GHz WiFi network (ESP32 doesn\'t support 5GHz)\n'
+                    '• After connecting, ESP32 will restart and connect to WiFi',
+                    style: TextStyle(fontSize: 12, color: Colors.blue[900]),
+                  ),
+                ],
               ),
             ),
           ],

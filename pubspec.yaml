@@ -13,10 +13,10 @@ dependencies:
   # BLE Communication
   flutter_blue_plus: ^1.32.0
   
-  # Firebase
-  firebase_core: ^2.24.0
-  firebase_database: ^10.4.0
-  firebase_messaging: ^14.7.6
+  # ⚠️ FIREBASE COMMENTED OUT FOR NOW - ADD BACK LATER
+  # firebase_core: ^2.24.0
+  # firebase_database: ^10.4.0
+  # firebase_messaging: ^14.7.6
   
   # UI & State Management
   provider: ^6.1.0
@@ -30,14 +30,5 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^3.0.0
 
-# Force compatible versions
-dependency_overrides:
-  firebase_messaging_web: ^3.8.0
-  js: ^0.6.7
-
 flutter:
   uses-material-design: true
-  
-  # Add your app icon later
-  # assets:
-  #   - assets/images/
