@@ -3,13 +3,21 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'dart:async';
 
+// Firebase imports
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_database/firebase_database.dart';
+import 'package:intl/intl.dart';
+
 // ============================================================================
-// BLE-ONLY VERSION - NO FIREBASE
-// This version lets you test BLE provisioning without Firebase build issues
-// Add Firebase back after BLE works!
+// MAIN APP WITH FIREBASE
 // ============================================================================
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  
+  // Initialize Firebase (uses GoogleService-Info.plist automatically)
+  await Firebase.initializeApp();
+  
   runApp(const SmartPlantMonitorApp());
 }
 
@@ -24,13 +32,526 @@ class SmartPlantMonitorApp extends StatelessWidget {
         primarySwatch: Colors.green,
         useMaterial3: true,
       ),
-      home: const DeviceScanScreen(),
+      home: const HomeScreen(), // ⭐ Changed to HomeScreen
     );
   }
 }
 
 // =============================================================================
-// DEVICE SCAN SCREEN
+// HOME SCREEN - Shows list of devices from Firebase
+// =============================================================================
+
+class HomeScreen extends StatelessWidget {
+  const HomeScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('🌱 My Plants'),
+        elevation: 2,
+      ),
+      body: StreamBuilder(
+        stream: FirebaseDatabase.instance.ref('devices').onValue,
+        builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
+          // Debug logging
+          print('🔍 Firebase Stream State: ${snapshot.connectionState}');
+          print('🔍 Has Data: ${snapshot.hasData}');
+          print('🔍 Has Error: ${snapshot.hasError}');
+          if (snapshot.hasData) {
+            print('🔍 Data: ${snapshot.data!.snapshot.value}');
+          }
+          if (snapshot.hasError) {
+            print('🔍 Error: ${snapshot.error}');
+          }
+          
+          if (snapshot.hasError) {
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.error_outline, size: 80, color: Colors.red),
+                  const SizedBox(height: 16),
+                  Text('Error: ${snapshot.error}'),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Check Firebase console',
+                    style: TextStyle(fontSize: 14, color: Colors.grey[500]),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
+                  const Text('Connecting to Firebase...'),
+                ],
+              ),
+            );
+          }
+
+          if (!snapshot.hasData || snapshot.data!.snapshot.value == null) {
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.grass, size: 80, color: Colors.grey[300]),
+                  const SizedBox(height: 16),
+                  Text(
+                    'No plants yet!',
+                    style: TextStyle(fontSize: 18, color: Colors.grey[600]),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Waiting for ESP32 data...',
+                    style: TextStyle(fontSize: 14, color: Colors.grey[500]),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Make sure your ESP32 is:\n• Connected to WiFi\n• Sending data every 30 seconds',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          // Parse devices from Firebase
+          Map<dynamic, dynamic> devicesMap =
+              snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
+
+          List<Widget> deviceCards = [];
+          devicesMap.forEach((key, value) {
+            deviceCards.add(
+              DeviceCard(
+                deviceId: key,
+                deviceData: Map<String, dynamic>.from(value),
+              ),
+            );
+          });
+
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: deviceCards,
+          );
+        },
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (context) => const DeviceScanScreen()),
+          );
+        },
+        icon: const Icon(Icons.add),
+        label: const Text('Add Sensor'),
+      ),
+    );
+  }
+}
+
+// =============================================================================
+// DEVICE CARD - Shows device info
+// =============================================================================
+
+class DeviceCard extends StatelessWidget {
+  final String deviceId;
+  final Map<String, dynamic> deviceData;
+
+  const DeviceCard({
+    super.key,
+    required this.deviceId,
+    required this.deviceData,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    String name = deviceData['deviceName'] ?? 'Unknown Plant';
+    int moisture = deviceData['moisture'] ?? 0;
+    String ipAddress = deviceData['ipAddress'] ?? 'N/A';
+    int rssi = deviceData['rssi'] ?? -100;
+
+    // Moisture status
+    Color moistureColor;
+    String moistureStatus;
+    IconData moistureIcon;
+
+    if (moisture > 60) {
+      moistureColor = Colors.blue;
+      moistureStatus = 'Wet';
+      moistureIcon = Icons.water_drop;
+    } else if (moisture > 30) {
+      moistureColor = Colors.green;
+      moistureStatus = 'Good';
+      moistureIcon = Icons.check_circle;
+    } else {
+      moistureColor = Colors.red;
+      moistureStatus = 'Needs Water!';
+      moistureIcon = Icons.warning;
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 16),
+      elevation: 2,
+      child: InkWell(
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => DeviceDetailScreen(
+                deviceId: deviceId,
+                deviceName: name,
+              ),
+            ),
+          );
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Header
+              Row(
+                children: [
+                  Container(
+                    width: 50,
+                    height: 50,
+                    decoration: BoxDecoration(
+                      color: Colors.green[100],
+                      borderRadius: BorderRadius.circular(25),
+                    ),
+                    child: const Icon(
+                      Icons.grass,
+                      color: Colors.green,
+                      size: 28,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          'ID: $deviceId',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey[600],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(moistureIcon, color: moistureColor, size: 32),
+                ],
+              ),
+
+              const Divider(height: 24),
+
+              // Moisture
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Moisture',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey[600],
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '$moisture%',
+                          style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.bold,
+                            color: moistureColor,
+                          ),
+                        ),
+                        Text(
+                          moistureStatus,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: moistureColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  // Signal strength
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        'Signal',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey[600],
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Icon(
+                            _getSignalIcon(rssi),
+                            size: 20,
+                            color: _getSignalColor(rssi),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '$rssi dBm',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 12),
+
+              // IP Address
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.grey[100],
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.wifi, size: 16, color: Colors.grey[700]),
+                    const SizedBox(width: 8),
+                    Text(
+                      ipAddress,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey[700],
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  IconData _getSignalIcon(int rssi) {
+    if (rssi > -60) return Icons.signal_wifi_4_bar;
+    if (rssi > -70) return Icons.network_wifi_3_bar;
+    return Icons.network_wifi_1_bar;
+  }
+
+  Color _getSignalColor(int rssi) {
+    if (rssi > -60) return Colors.green;
+    if (rssi > -70) return Colors.orange;
+    return Colors.red;
+  }
+}
+
+// =============================================================================
+// DEVICE DETAIL SCREEN - Shows detailed info and history
+// =============================================================================
+
+class DeviceDetailScreen extends StatelessWidget {
+  final String deviceId;
+  final String deviceName;
+
+  const DeviceDetailScreen({
+    super.key,
+    required this.deviceId,
+    required this.deviceName,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(deviceName),
+      ),
+      body: StreamBuilder(
+        stream: FirebaseDatabase.instance.ref('devices/$deviceId').onValue,
+        builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
+          if (!snapshot.hasData || snapshot.data!.snapshot.value == null) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          Map<String, dynamic> data =
+              Map<String, dynamic>.from(snapshot.data!.snapshot.value as Map);
+
+          int moisture = data['moisture'] ?? 0;
+          int temperature = data['temperature'] ?? 0;
+          String ipAddress = data['ipAddress'] ?? 'N/A';
+          int rssi = data['rssi'] ?? -100;
+          int timestamp = data['timestamp'] ?? 0;
+
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Current Status Card
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      children: [
+                        const Text(
+                          'Current Moisture',
+                          style: TextStyle(fontSize: 16, color: Colors.grey),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '$moisture%',
+                          style: const TextStyle(
+                            fontSize: 64,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.green,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        LinearProgressIndicator(
+                          value: moisture / 100,
+                          minHeight: 10,
+                          backgroundColor: Colors.grey[200],
+                          valueColor:
+                              const AlwaysStoppedAnimation<Color>(Colors.green),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
+                // Temperature
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.thermostat, color: Colors.orange),
+                    title: const Text('Temperature'),
+                    trailing: Text(
+                      '$temperature°C',
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 8),
+
+                // Connection Info
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Connection Info',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const Divider(),
+                        _buildInfoRow('IP Address', ipAddress),
+                        _buildInfoRow('Signal Strength', '$rssi dBm'),
+                        _buildInfoRow('Device ID', deviceId),
+                        _buildInfoRow(
+                          'Last Update',
+                          timestamp > 0
+                              ? _formatTimestamp(timestamp)
+                              : 'Never',
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 24),
+
+                // Action Button
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      // TODO: Add watering log functionality
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('💧 Watered! (Feature coming soon)'),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.water_drop),
+                    label: const Text('Mark as Watered'),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildInfoRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              color: Colors.grey[600],
+              fontSize: 14,
+            ),
+          ),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatTimestamp(int timestamp) {
+    int seconds = timestamp ~/ 1000;
+    if (seconds < 60) return '$seconds seconds ago';
+    if (seconds < 3600) return '${seconds ~/ 60} minutes ago';
+    return '${seconds ~/ 3600} hours ago';
+  }
+}
+
+// =============================================================================
+// DEVICE SCAN SCREEN - Your existing BLE scan code
 // =============================================================================
 
 class DeviceScanScreen extends StatefulWidget {
@@ -58,7 +579,6 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
   }
 
   Future<void> _checkPermissions() async {
-    // Request necessary permissions for iOS
     Map<Permission, PermissionStatus> statuses = await [
       Permission.bluetooth,
       Permission.bluetoothScan,
@@ -77,12 +597,10 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     try {
       debugPrint('🔍 Starting BLE scan...');
       
-      // Start scanning (iOS-compatible)
       await FlutterBluePlus.startScan(
         timeout: const Duration(seconds: 15),
       );
 
-      // Listen to scan results
       _scanSubscription = FlutterBluePlus.scanResults.listen((results) {
         debugPrint('📡 Found ${results.length} devices');
         
@@ -97,7 +615,6 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
         }
       });
 
-      // Auto-stop after timeout
       await Future.delayed(const Duration(seconds: 15));
       await FlutterBluePlus.stopScan();
       
@@ -127,12 +644,11 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('🌱 Plant Sensors'),
+        title: const Text('🔍 Add New Sensor'),
         elevation: 2,
       ),
       body: Column(
         children: [
-          // Info banner
           Container(
             color: Colors.blue[50],
             padding: const EdgeInsets.all(16),
@@ -142,7 +658,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'BLE-only test version. Make sure ESP32 is in Setup Mode!',
+                    'Make sure your ESP32 is in Setup Mode (LED blinking)!',
                     style: TextStyle(color: Colors.blue[900]),
                   ),
                 ),
@@ -150,7 +666,6 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
             ),
           ),
 
-          // Scan Button
           Padding(
             padding: const EdgeInsets.all(16.0),
             child: SizedBox(
@@ -173,7 +688,6 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
             ),
           ),
 
-          // Device List
           Expanded(
             child: _scanResults.isEmpty
                 ? Center(
@@ -188,7 +702,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
                         const SizedBox(height: 16),
                         Text(
                           _isScanning
-                              ? 'Looking for plant sensors...'
+                              ? 'Looking for sensors...'
                               : 'No sensors found',
                           style: TextStyle(
                             fontSize: 16,
@@ -199,14 +713,6 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
                           const SizedBox(height: 8),
                           Text(
                             'Make sure your ESP32 is powered on',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.grey[500],
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'and in Setup Mode (BLE advertising)',
                             style: TextStyle(
                               fontSize: 14,
                               color: Colors.grey[500],
@@ -243,7 +749,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
 }
 
 // =============================================================================
-// DEVICE TILE WIDGET
+// DEVICE TILE & PROVISIONING SCREEN - Your existing code
 // =============================================================================
 
 class DeviceTile extends StatelessWidget {
@@ -317,10 +823,7 @@ class DeviceTile extends StatelessWidget {
   }
 }
 
-// =============================================================================
-// PROVISIONING SCREEN
-// =============================================================================
-
+// Provisioning Screen - Keep your existing working code
 class ProvisioningScreen extends StatefulWidget {
   final BluetoothDevice device;
 
@@ -336,15 +839,15 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
   final _deviceNameController = TextEditingController(text: 'My Plant');
 
   bool _matchesUuid(String receivedUuid, String expectedFullUuid) {
-  receivedUuid = receivedUuid.toLowerCase().replaceAll('-', '');
-  expectedFullUuid = expectedFullUuid.toLowerCase().replaceAll('-', '');
+    receivedUuid = receivedUuid.toLowerCase().replaceAll('-', '');
+    expectedFullUuid = expectedFullUuid.toLowerCase().replaceAll('-', '');
     
-  if (receivedUuid == expectedFullUuid) return true;
+    if (receivedUuid == expectedFullUuid) return true;
     
-  if (receivedUuid.length == 4) {
-    String shortFromFull = expectedFullUuid.substring(4, 8);
-    return receivedUuid == shortFromFull;
-  }
+    if (receivedUuid.length == 4) {
+      String shortFromFull = expectedFullUuid.substring(4, 8);
+      return receivedUuid == shortFromFull;
+    }
     return false;
   }
 
@@ -352,7 +855,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
   bool _isProvisioning = false;
   String _statusMessage = 'Ready to connect';
 
-  // BLE Characteristic UUIDs (matching your ESP32 code)
   static const String SERVICE_UUID = '0000180a-0000-1000-8000-00805f9b34fb';
   static const String CHAR_UUID_SSID = '00002a24-0000-1000-8000-00805f9b34fb';
   static const String CHAR_UUID_PASS = '00002a25-0000-1000-8000-00805f9b34fb';
@@ -381,7 +883,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
     try {
       debugPrint('🔌 Connecting to ${widget.device.platformName}...');
       
-      // Connect to device
       await widget.device.connect(
         timeout: const Duration(seconds: 20),
         autoConnect: false,
@@ -393,11 +894,9 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
         _statusMessage = 'Discovering services...';
       });
 
-      // Discover services
       List<BluetoothService> services = await widget.device.discoverServices();
       debugPrint('📋 Found ${services.length} services');
 
-      // Find our service
       BluetoothService? plantService;
       for (var service in services) {
         debugPrint('   Service: ${service.uuid}');
@@ -417,11 +916,10 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
         _statusMessage = 'Sending WiFi credentials...';
       });
 
-      // Get characteristics
       BluetoothCharacteristic? ssidChar, passChar, nameChar, provChar;
 
       for (var char in plantService.characteristics) {
-        final charUuid = char.uuid.toString().toLowerCase();
+        final charUuid = char.uuid.toString();
         debugPrint('   Characteristic: $charUuid');
         if (_matchesUuid(charUuid, CHAR_UUID_SSID)) ssidChar = char;
         if (_matchesUuid(charUuid, CHAR_UUID_PASS)) passChar = char;
@@ -429,7 +927,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
         if (_matchesUuid(charUuid, CHAR_UUID_PROV)) provChar = char;
       }
 
-      // Send SSID
       if (ssidChar != null) {
         debugPrint('📤 Sending SSID: ${_ssidController.text}');
         await ssidChar.write(_ssidController.text.codeUnits, withoutResponse: false);
@@ -438,7 +935,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
         throw Exception('SSID characteristic not found');
       }
 
-      // Send Password
       if (passChar != null) {
         debugPrint('📤 Sending password (length: ${_passwordController.text.length})');
         await passChar.write(_passwordController.text.codeUnits, withoutResponse: false);
@@ -447,7 +943,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
         throw Exception('Password characteristic not found');
       }
 
-      // Send Device Name
       if (nameChar != null) {
         debugPrint('📤 Sending device name: ${_deviceNameController.text}');
         await nameChar.write(_deviceNameController.text.codeUnits, withoutResponse: false);
@@ -458,7 +953,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
         _statusMessage = 'Finalizing setup...';
       });
 
-      // Send Provision Complete signal
       if (provChar != null) {
         debugPrint('📤 Sending provision complete signal');
         await provChar.write([0x01], withoutResponse: false);
@@ -473,10 +967,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
         _statusMessage = 'Success! Sensor is connecting to WiFi...';
       });
 
-      // Disconnect
       await widget.device.disconnect();
 
-      // Show success dialog
       if (mounted) {
         _showSuccessDialog();
       }
@@ -534,7 +1026,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
             Text('Network: ${_ssidController.text}'),
             const SizedBox(height: 16),
             const Text(
-              '💡 Check your ESP32 Serial Monitor to confirm WiFi connection.',
+              '💡 Your sensor will appear in the home screen shortly.',
               style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic),
             ),
           ],
@@ -542,8 +1034,9 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
         actions: [
           TextButton(
             onPressed: () {
-              Navigator.of(context).pop();
-              Navigator.of(context).pop();
+              Navigator.of(context).pop(); // Close dialog
+              Navigator.of(context).pop(); // Back to scan screen
+              Navigator.of(context).pop(); // Back to home screen
             },
             child: const Text('Done'),
           ),
@@ -563,7 +1056,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Status Card
             Card(
               color: _isProvisioning ? Colors.blue[50] : Colors.grey[50],
               child: Padding(
@@ -595,7 +1087,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
             const SizedBox(height: 24),
 
-            // Device Name
             const Text(
               'Device Name',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
@@ -612,7 +1103,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
             const SizedBox(height: 24),
 
-            // WiFi Network
             const Text(
               'WiFi Network',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
@@ -629,7 +1119,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
             const SizedBox(height: 16),
 
-            // WiFi Password
             TextField(
               controller: _passwordController,
               obscureText: true,
@@ -642,7 +1131,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
             const SizedBox(height: 32),
 
-            // Connect Button
             SizedBox(
               width: double.infinity,
               height: 50,
@@ -657,7 +1145,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
             const SizedBox(height: 16),
 
-            // Help text
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -672,7 +1159,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                       Icon(Icons.info_outline, size: 20, color: Colors.blue[700]),
                       const SizedBox(width: 8),
                       Text(
-                        'Testing Tips:',
+                        'Setup Tips:',
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
                           color: Colors.blue[900],
@@ -684,7 +1171,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
                   Text(
                     '• Make sure ESP32 shows "BLE advertising" in Serial Monitor\n'
                     '• Enter your 2.4GHz WiFi network (ESP32 doesn\'t support 5GHz)\n'
-                    '• After connecting, ESP32 will restart and connect to WiFi',
+                    '• After connecting, ESP32 will restart and connect to WiFi\n'
+                    '• Your device will appear on the home screen!',
                     style: TextStyle(fontSize: 12, color: Colors.blue[900]),
                   ),
                 ],

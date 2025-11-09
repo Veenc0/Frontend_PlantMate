@@ -13,10 +13,9 @@ dependencies:
   # BLE Communication
   flutter_blue_plus: ^1.32.0
   
-  # ⚠️ FIREBASE COMMENTED OUT FOR NOW - ADD BACK LATER
-  # firebase_core: ^2.24.0
-  # firebase_database: ^10.4.0
-  # firebase_messaging: ^14.7.6
+  # ⭐ FIREBASE - ADD THESE BACK
+  firebase_core: ^2.24.0
+  firebase_database: ^10.4.0
   
   # UI & State Management
   provider: ^6.1.0
@@ -24,6 +23,10 @@ dependencies:
   # Utilities
   permission_handler: ^11.0.1
   shared_preferences: ^2.2.2
+  
+  # ⭐ NEW: HTTP for ESP32
+  http: ^1.1.0
+  intl: ^0.18.1  # For date formatting
 
 dev_dependencies:
   flutter_test:
