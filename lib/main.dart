@@ -2,11 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'dart:async';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 // Firebase imports
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:intl/intl.dart';
+
+// Screens
+import 'screens/plant_identification_screen.dart';
 
 // ============================================================================
 // MAIN APP WITH FIREBASE
@@ -14,6 +18,9 @@ import 'package:intl/intl.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  
+  // Load environment variables
+  await dotenv.load(fileName: ".env");
   
   // Initialize Firebase (uses GoogleService-Info.plist automatically)
   await Firebase.initializeApp();
@@ -173,17 +180,47 @@ class DeviceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    String name = deviceData['deviceName'] ?? 'Unknown Plant';
+    // Check if plant info exists - safely convert from Firebase format
+    final plantInfoRaw = deviceData['plantInfo'];
+    final plantInfo = plantInfoRaw != null 
+        ? Map<String, dynamic>.from(plantInfoRaw as Map) 
+        : null;
+    final hasPlantInfo = plantInfo != null && plantInfo['identified'] == true;
+    
+    // Use common name if available, otherwise use device name
+    String name = hasPlantInfo 
+        ? (plantInfo['commonName'] ?? deviceData['deviceName'] ?? 'Unknown Plant')
+        : (deviceData['deviceName'] ?? 'Unknown Plant');
+    
     int moisture = deviceData['moisture'] ?? 0;
-    String ipAddress = deviceData['ipAddress'] ?? 'N/A';
-    int rssi = deviceData['rssi'] ?? -100;
+    int timestamp = deviceData['timestamp'] ?? 0;
+    String status = deviceData['status'] ?? 'unknown';
+    
+    // Check if device is offline
+    // Priority 1: Check status field (if ESP32 sends it)
+    // Priority 2: Fallback to timestamp check (5 minutes = 300,000 ms)
+    bool isOffline;
+    if (status == 'offline') {
+      isOffline = true;
+    } else if (status == 'online') {
+      isOffline = false;
+    } else {
+      // Fallback: check timestamp if status not available
+      final currentTime = DateTime.now().millisecondsSinceEpoch;
+      final lastUpdateTime = timestamp;
+      isOffline = (currentTime - lastUpdateTime) > 300000;
+    }
 
     // Moisture status
     Color moistureColor;
     String moistureStatus;
     IconData moistureIcon;
 
-    if (moisture > 60) {
+    if (isOffline) {
+      moistureColor = Colors.grey;
+      moistureStatus = 'Offline';
+      moistureIcon = Icons.cloud_off;
+    } else if (moisture > 60) {
       moistureColor = Colors.blue;
       moistureStatus = 'Wet';
       moistureIcon = Icons.water_drop;
@@ -200,7 +237,10 @@ class DeviceCard extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.only(bottom: 16),
       elevation: 2,
-      child: InkWell(
+      color: isOffline ? Colors.grey[100] : null,
+      child: Opacity(
+        opacity: isOffline ? 0.6 : 1.0,
+        child: InkWell(
         onTap: () {
           Navigator.push(
             context,
@@ -217,6 +257,31 @@ class DeviceCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Offline banner (if offline)
+              if (isOffline)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.grey[300],
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.cloud_off, size: 14, color: Colors.grey[700]),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Device Offline',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey[700],
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               // Header
               Row(
                 children: [
@@ -245,13 +310,15 @@ class DeviceCard extends StatelessWidget {
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        Text(
-                          'ID: $deviceId',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey[600],
+                        if (hasPlantInfo && plantInfo['species'] != null)
+                          Text(
+                            plantInfo['species'],
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.grey[600],
+                              fontStyle: FontStyle.italic,
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -294,78 +361,45 @@ class DeviceCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  // Signal strength
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        'Signal',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey[600],
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Icon(
-                            _getSignalIcon(rssi),
-                            size: 20,
-                            color: _getSignalColor(rssi),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '$rssi dBm',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
                 ],
               ),
 
-              const SizedBox(height: 12),
+              const Divider(height: 24),
 
-              // IP Address
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.grey[100],
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.wifi, size: 16, color: Colors.grey[700]),
-                    const SizedBox(width: 8),
-                    Text(
-                      ipAddress,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey[700],
-                        fontFamily: 'monospace',
+              // Add/Edit Plant Info Button
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => PlantIdentificationScreen(
+                          deviceId: deviceId,
+                          currentDeviceName: name,
+                        ),
                       ),
-                    ),
-                  ],
+                    );
+                  },
+                  icon: const Icon(Icons.edit, size: 16),
+                  label: Text(
+                    hasPlantInfo ? 'Edit Plant Info' : 'Add Plant Info',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.green,
+                    side: const BorderSide(color: Colors.green),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
                 ),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  IconData _getSignalIcon(int rssi) {
-    if (rssi > -60) return Icons.signal_wifi_4_bar;
-    if (rssi > -70) return Icons.network_wifi_3_bar;
-    return Icons.network_wifi_1_bar;
-  }
-
-  Color _getSignalColor(int rssi) {
-    if (rssi > -60) return Colors.green;
-    if (rssi > -70) return Colors.orange;
-    return Colors.red;
+          ), // Close Column
+        ), // Close Padding
+      ), // Close InkWell
+      ), // Close Opacity
+    ); // Close Card
   }
 }
 
@@ -401,9 +435,13 @@ class DeviceDetailScreen extends StatelessWidget {
 
           int moisture = data['moisture'] ?? 0;
           int temperature = data['temperature'] ?? 0;
-          String ipAddress = data['ipAddress'] ?? 'N/A';
-          int rssi = data['rssi'] ?? -100;
-          int timestamp = data['timestamp'] ?? 0;
+          
+          // Check for plant info
+          final plantInfoRaw = data['plantInfo'];
+          final plantInfo = plantInfoRaw != null 
+              ? Map<String, dynamic>.from(plantInfoRaw as Map) 
+              : null;
+          final hasPlantInfo = plantInfo != null && plantInfo['identified'] == true;
 
           return SingleChildScrollView(
             padding: const EdgeInsets.all(16),
@@ -461,34 +499,130 @@ class DeviceDetailScreen extends StatelessWidget {
 
                 const SizedBox(height: 8),
 
-                // Connection Info
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Connection Info',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
+                // Plant Care Information (if available)
+                if (hasPlantInfo) ...[
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                '🌱 Plant Care',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              TextButton.icon(
+                                onPressed: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => PlantIdentificationScreen(
+                                        deviceId: deviceId,
+                                        currentDeviceName: deviceName,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.edit, size: 16),
+                                label: const Text('Edit'),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: Colors.green,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                        const Divider(),
-                        _buildInfoRow('IP Address', ipAddress),
-                        _buildInfoRow('Signal Strength', '$rssi dBm'),
-                        _buildInfoRow('Device ID', deviceId),
-                        _buildInfoRow(
-                          'Last Update',
-                          timestamp > 0
-                              ? _formatTimestamp(timestamp)
-                              : 'Never',
-                        ),
-                      ],
+                          const Divider(),
+                          if (plantInfo['commonName'] != null)
+                            _buildInfoRow('Common Name', plantInfo['commonName'] ?? 'Unknown'),
+                          if (plantInfo['species'] != null)
+                            _buildInfoRow('Species', plantInfo['species'] ?? 'Unknown'),
+                          if (plantInfo['watering'] != null) ...[
+                            const SizedBox(height: 8),
+                            const Text(
+                              '💧 Watering',
+                              style: TextStyle(fontWeight: FontWeight.w500),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              plantInfo['watering'] ?? '',
+                              style: TextStyle(color: Colors.grey[700], fontSize: 14),
+                            ),
+                          ],
+                          if (plantInfo['light'] != null) ...[
+                            const SizedBox(height: 12),
+                            const Text(
+                              '☀️ Light Requirements',
+                              style: TextStyle(fontWeight: FontWeight.w500),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              plantInfo['light'] ?? '',
+                              style: TextStyle(color: Colors.grey[700], fontSize: 14),
+                            ),
+                          ],
+                          if (plantInfo['soil'] != null) ...[
+                            const SizedBox(height: 12),
+                            const Text(
+                              '🌿 Soil Type',
+                              style: TextStyle(fontWeight: FontWeight.w500),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              plantInfo['soil'] ?? '',
+                              style: TextStyle(color: Colors.grey[700], fontSize: 14),
+                            ),
+                          ],
+                          if (plantInfo['minMoistureThreshold'] != null && plantInfo['maxMoistureThreshold'] != null) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Colors.blue[50],
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: Colors.blue[200]!),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.water_drop, size: 20, color: Colors.blue),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        const Text(
+                                          'Optimal Moisture Range',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${plantInfo['minMoistureThreshold']}% - ${plantInfo['maxMoistureThreshold']}%',
+                                          style: const TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.blue,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(height: 8),
+                ],
 
                 const SizedBox(height: 24),
 
@@ -541,13 +675,6 @@ class DeviceDetailScreen extends StatelessWidget {
       ),
     );
   }
-
-  String _formatTimestamp(int timestamp) {
-    int seconds = timestamp ~/ 1000;
-    if (seconds < 60) return '$seconds seconds ago';
-    if (seconds < 3600) return '${seconds ~/ 60} minutes ago';
-    return '${seconds ~/ 3600} hours ago';
-  }
 }
 
 // =============================================================================
@@ -586,6 +713,40 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     ].request();
     
     debugPrint('Bluetooth permissions: $statuses');
+    
+    // Check if any permission is permanently denied
+    bool anyPermanentlyDenied = statuses.values.any(
+      (status) => status.isPermanentlyDenied
+    );
+    
+    if (anyPermanentlyDenied && mounted) {
+      showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Bluetooth Permission Required'),
+          content: const Text(
+            'Bluetooth permissions are required to scan for plant sensors.\n\n'
+            'Please enable Bluetooth permissions in Settings:\n'
+            '1. Open iPhone Settings\n'
+            '2. Scroll down to "PlantMate"\n'
+            '3. Enable all Bluetooth permissions'
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context);
+                openAppSettings();
+              },
+              child: const Text('Open Settings'),
+            ),
+          ],
+        ),
+      );
+    }
   }
 
   Future<void> _startScan() async {
@@ -1010,7 +1171,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
           children: [
             Icon(Icons.check_circle, color: Colors.green, size: 32),
             SizedBox(width: 12),
-            Text('Success!'),
+            Text('Sensor Connected!'),
           ],
         ),
         content: Column(
@@ -1026,7 +1187,16 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
             Text('Network: ${_ssidController.text}'),
             const SizedBox(height: 16),
             const Text(
-              '💡 Your sensor will appear in the home screen shortly.',
+              '🌱 Next: Add plant information',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: Colors.green,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Take a photo or enter details manually to get personalized care tips.',
               style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic),
             ),
           ],
@@ -1038,7 +1208,35 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
               Navigator.of(context).pop(); // Back to scan screen
               Navigator.of(context).pop(); // Back to home screen
             },
-            child: const Text('Done'),
+            child: const Text('Skip for Now'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () {
+              Navigator.of(context).pop(); // Close dialog
+              Navigator.of(context).pop(); // Back to scan screen
+              Navigator.of(context).pop(); // Back to home screen
+              
+              // Navigate to plant identification screen
+              // We need to get the device ID from Firebase
+              // For now, use the device name as a temporary ID
+              final deviceId = _deviceNameController.text.replaceAll(' ', '_');
+              
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => PlantIdentificationScreen(
+                    deviceId: deviceId,
+                    currentDeviceName: _deviceNameController.text,
+                  ),
+                ),
+              );
+            },
+            icon: const Icon(Icons.camera_alt),
+            label: const Text('Add Plant Info'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.green,
+              foregroundColor: Colors.white,
+            ),
           ),
         ],
       ),

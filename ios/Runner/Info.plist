@@ -18,6 +18,12 @@
 	<string>   This app needs Bluetooth to find and connect to your plant sensors</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>   This app needs Bluetooth to communicate with your plant sensors</string>
+	<key>NSCameraUsageDescription</key>
+	<string>This app needs camera access to take photos of your plants for identification</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>This app needs photo library access to select plant photos for identification</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>This app needs to save plant photos to your library</string>
 	<key>CFBundleName</key>
 	<string>flutter_application_1</string>
 	<key>CFBundlePackageType</key>

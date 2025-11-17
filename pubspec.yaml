@@ -1,5 +1,6 @@
 name: smart_plant_monitor
-description: Smart Plant Moisture Monitor with BLE Provisioning
+description: Smart Plant Moisture Monitor with AI Plant Identification
+
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -13,20 +14,27 @@ dependencies:
   # BLE Communication
   flutter_blue_plus: ^1.32.0
   
-  # ⭐ FIREBASE - ADD THESE BACK
+  # Firebase
   firebase_core: ^2.24.0
   firebase_database: ^10.4.0
+  firebase_storage: ^11.6.0  # ⭐ NEW: For uploading photos
   
   # UI & State Management
   provider: ^6.1.0
   
+  # Camera & Images
+  image_picker: ^1.0.7        # ⭐ NEW: Camera access
+  image: ^4.1.7               # ⭐ NEW: Image processing
+  
+  # HTTP & API
+  http: ^1.2.0                # ⭐ NEW: Gemini API calls
+  flutter_dotenv: ^5.1.0      # ⭐ Environment variables
+  
   # Utilities
   permission_handler: ^11.0.1
   shared_preferences: ^2.2.2
-  
-  # ⭐ NEW: HTTP for ESP32
-  http: ^1.1.0
-  intl: ^0.18.1  # For date formatting
+  intl: ^0.18.1
+  uuid: ^4.3.3                # ⭐ NEW: Generate UUIDs
 
 dev_dependencies:
   flutter_test:
@@ -35,3 +43,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  
+  # ⭐ NEW: Add assets folder for plant icons
+  assets:
+    - assets/images/
+    - .env

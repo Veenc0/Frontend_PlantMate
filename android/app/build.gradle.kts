@@ -3,6 +3,7 @@ plugins {
     id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+    id("com.google.gms.google-services")  // Firebase configuration
 }
 
 android {
@@ -24,10 +25,11 @@ android {
         applicationId = "com.example.flutter_application_1"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdk = 21  // Minimum for BLE, Camera, and most features
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        multiDexEnabled = true  // Support for large apps with many dependencies
     }
 
     buildTypes {
@@ -41,4 +43,17 @@ android {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // Import the Firebase BoM (Bill of Materials)
+    // This ensures all Firebase libraries use compatible versions
+    implementation(platform("com.google.firebase:firebase-bom:34.5.0"))
+    
+    // Firebase dependencies (versions managed by BoM)
+    implementation("com.google.firebase:firebase-database-ktx")
+    implementation("com.google.firebase:firebase-storage-ktx")
+    
+    // MultiDex support for apps with many dependencies
+    implementation("androidx.multidex:multidex:2.0.1")
 }
