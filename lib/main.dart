@@ -7,7 +7,6 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 // Firebase imports
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
-import 'package:intl/intl.dart';
 
 // Screens
 import 'screens/plant_identification_screen.dart';
@@ -422,6 +421,13 @@ class DeviceDetailScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text(deviceName),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.delete_outline),
+            tooltip: 'Delete Device',
+            onPressed: () => _showDeleteConfirmation(context, deviceId, deviceName),
+          ),
+        ],
       ),
       body: StreamBuilder(
         stream: FirebaseDatabase.instance.ref('devices/$deviceId').onValue,
@@ -674,6 +680,92 @@ class DeviceDetailScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  // Delete confirmation dialog
+  void _showDeleteConfirmation(BuildContext context, String deviceId, String displayName) {
+    showDialog(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text('Delete Device'),
+          content: Text(
+            'Are you sure you want to delete "$displayName"?\n\n'
+            'This will permanently remove all data for this device.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () async {
+                Navigator.of(dialogContext).pop(); // Close dialog
+                await _deleteDevice(context, deviceId);
+              },
+              style: TextButton.styleFrom(foregroundColor: Colors.red),
+              child: const Text('Delete'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  // Delete device from Firebase
+  Future<void> _deleteDevice(BuildContext context, String deviceId) async {
+    try {
+      // Show loading indicator
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Row(
+            children: [
+              SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                ),
+              ),
+              SizedBox(width: 16),
+              Text('Deleting device...'),
+            ],
+          ),
+          duration: Duration(seconds: 2),
+        ),
+      );
+
+      // Delete from Firebase
+      await FirebaseDatabase.instance
+          .ref('devices/$deviceId')
+          .remove();
+
+      // Navigate back to home screen
+      if (context.mounted) {
+        Navigator.of(context).pop();
+        
+        // Show success message
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('✓ Device deleted successfully'),
+            backgroundColor: Colors.green,
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (e) {
+      // Show error message
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error deleting device: $e'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
+    }
   }
 }
 
@@ -1216,10 +1308,16 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
               Navigator.of(context).pop(); // Back to scan screen
               Navigator.of(context).pop(); // Back to home screen
               
-              // Navigate to plant identification screen
-              // We need to get the device ID from Firebase
-              // For now, use the device name as a temporary ID
-              final deviceId = _deviceNameController.text.replaceAll(' ', '_');
+              // Extract device ID from BLE device name
+              // BLE name format: "PlantSensor_PS_5720" -> deviceId: "PS_5720"
+              String deviceId = widget.device.platformName;
+              if (deviceId.contains('_')) {
+                // Extract part after the last underscore (e.g., "PlantSensor_PS_5720" -> "PS_5720")
+                final parts = deviceId.split('_');
+                if (parts.length >= 2) {
+                  deviceId = '${parts[parts.length - 2]}_${parts[parts.length - 1]}';
+                }
+              }
               
               Navigator.push(
                 context,
