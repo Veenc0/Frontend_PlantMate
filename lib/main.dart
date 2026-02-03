@@ -210,6 +210,10 @@ class DeviceCard extends StatelessWidget {
       isOffline = (currentTime - lastUpdateTime) > 300000;
     }
 
+    // Get moisture thresholds from plantInfo, or use defaults if not identified
+    final maxThreshold = plantInfo?['maxMoistureThreshold'] as int? ?? 70;
+    final minThreshold = plantInfo?['minMoistureThreshold'] as int? ?? 30;
+
     // Moisture status
     Color moistureColor;
     String moistureStatus;
@@ -219,11 +223,11 @@ class DeviceCard extends StatelessWidget {
       moistureColor = Colors.grey;
       moistureStatus = 'Offline';
       moistureIcon = Icons.cloud_off;
-    } else if (moisture > 60) {
+    } else if (moisture > maxThreshold) {
       moistureColor = Colors.blue;
       moistureStatus = 'Wet';
       moistureIcon = Icons.water_drop;
-    } else if (moisture > 30) {
+    } else if (moisture > minThreshold) {
       moistureColor = Colors.green;
       moistureStatus = 'Good';
       moistureIcon = Icons.check_circle;
@@ -848,6 +852,31 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     });
 
     try {
+      debugPrint('🔍 Checking Bluetooth state...');
+      
+      // Wait for Bluetooth to be in a known state (powered on)
+      // This fixes the CBManagerStateUnknown error on first launch
+      int waitAttempts = 0;
+      while (waitAttempts < 10) {
+        final bluetoothState = FlutterBluePlus.adapterStateNow;
+        debugPrint('📱 Bluetooth state: $bluetoothState');
+        
+        if (bluetoothState == BluetoothAdapterState.on) {
+          debugPrint('✅ Bluetooth is powered on, starting scan...');
+          break;
+        }
+        
+        if (bluetoothState == BluetoothAdapterState.unavailable || 
+            bluetoothState == BluetoothAdapterState.off) {
+          throw Exception('Bluetooth is ${bluetoothState.toString().split('.').last}. Please turn on Bluetooth.');
+        }
+        
+        // State is unknown, wait a bit and retry
+        debugPrint('⏳ Bluetooth state is unknown, waiting...');
+        await Future.delayed(const Duration(milliseconds: 500));
+        waitAttempts++;
+      }
+      
       debugPrint('🔍 Starting BLE scan...');
       
       await FlutterBluePlus.startScan(
@@ -856,6 +885,13 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
 
       _scanSubscription = FlutterBluePlus.scanResults.listen((results) {
         debugPrint('📡 Found ${results.length} devices');
+        
+        // Debug: Print ALL device names to see what's being found
+        for (var r in results) {
+          if (r.device.platformName.isNotEmpty) {
+            debugPrint('  📱 Device: ${r.device.platformName} (${r.device.remoteId})');
+          }
+        }
         
         setState(() {
           _scanResults = results

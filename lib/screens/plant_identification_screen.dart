@@ -152,6 +152,7 @@ class _PlantIdentificationScreenState
         minMoistureThreshold: int.parse(_minThresholdController.text),
         maxMoistureThreshold: int.parse(_maxThresholdController.text),
         identifiedAt: DateTime.now(),
+        thresholdsVersion: DateTime.now().millisecondsSinceEpoch, // Timestamp for ESP32
       );
 
       final ref = FirebaseDatabase.instance.ref('devices/${widget.deviceId}');

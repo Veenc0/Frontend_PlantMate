@@ -13,6 +13,7 @@ class PlantInfo {
   final int maxMoistureThreshold;
   final String? photoUrl;
   final DateTime? identifiedAt;
+  final int? thresholdsVersion; // Timestamp for ESP32 to detect threshold changes
 
   PlantInfo({
     required this.identified,
@@ -26,6 +27,7 @@ class PlantInfo {
     required this.maxMoistureThreshold,
     this.photoUrl,
     this.identifiedAt,
+    this.thresholdsVersion,
   });
 
   factory PlantInfo.fromMap(Map<dynamic, dynamic> map) {
@@ -43,6 +45,7 @@ class PlantInfo {
       identifiedAt: map['identifiedAt'] != null
           ? DateTime.fromMillisecondsSinceEpoch(map['identifiedAt'] as int)
           : null,
+      thresholdsVersion: map['thresholdsVersion'] as int?,
     );
   }
 
@@ -60,6 +63,7 @@ class PlantInfo {
       if (photoUrl != null) 'photoUrl': photoUrl,
       if (identifiedAt != null)
         'identifiedAt': identifiedAt!.millisecondsSinceEpoch,
+      if (thresholdsVersion != null) 'thresholdsVersion': thresholdsVersion,
     };
   }
 
@@ -75,6 +79,7 @@ class PlantInfo {
     int? maxMoistureThreshold,
     String? photoUrl,
     DateTime? identifiedAt,
+    int? thresholdsVersion,
   }) {
     return PlantInfo(
       identified: identified ?? this.identified,
@@ -88,6 +93,7 @@ class PlantInfo {
       maxMoistureThreshold: maxMoistureThreshold ?? this.maxMoistureThreshold,
       photoUrl: photoUrl ?? this.photoUrl,
       identifiedAt: identifiedAt ?? this.identifiedAt,
+      thresholdsVersion: thresholdsVersion ?? this.thresholdsVersion,
     );
   }
 }

@@ -57,7 +57,7 @@ class PlantIdentification {
 class GeminiService {
   final String apiKey;
   static const String _apiEndpoint = 
-      'https://generativelanguage.googleapis.com/v1/models/gemini-2.0-flash:generateContent';
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 
   GeminiService({required this.apiKey});
 
