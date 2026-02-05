@@ -941,7 +941,6 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
   void initState() {
     super.initState();
     _setupWateringListener();
-    // _startPolling(); // Disabled - listener is reliable enough
   }
   
   void _setupWateringListener() {
