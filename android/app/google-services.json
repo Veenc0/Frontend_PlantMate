@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "1030806945145",
+    "firebase_url": "https://smart-plant-monitor-776de-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "smart-plant-monitor-776de",
+    "storage_bucket": "smart-plant-monitor-776de.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1030806945145:android:b5ddda153b9701640843a8",
+        "android_client_info": {
+          "package_name": "com.example.flutter_application_1"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBb9K69gQT_V158a-RhAzVnGF62hnPSqMY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

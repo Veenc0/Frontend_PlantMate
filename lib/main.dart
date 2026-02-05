@@ -2,26 +2,549 @@ import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
-// Firebase imports
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 
-// Screens
 import 'screens/plant_identification_screen.dart';
 
-// ============================================================================
-// MAIN APP WITH FIREBASE
-// ============================================================================
+// Watering animation controller for custom dialog
+class WateringProgressController {
+  late AnimationController _animationController;
+  late Animation<double> _progressAnimation;
+  
+  void init(TickerProvider vsync) {
+    _animationController = AnimationController(
+      duration: const Duration(seconds: 10),
+      vsync: vsync,
+    );
+    _progressAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _animationController, curve: Curves.linear),
+    );
+    _animationController.forward();
+  }
+  
+  Animation<double> get progress => _progressAnimation;
+  AnimationController get controller => _animationController;
+  
+  void dispose() {
+    _animationController.dispose();
+  }
+}
+
+// Custom Watering Dialog with animated water drop showing progress
+class WateringProgressDialog extends StatefulWidget {
+  final String plantName;
+  
+  const WateringProgressDialog({
+    super.key,
+    required this.plantName,
+  });
+
+  @override
+  State<WateringProgressDialog> createState() => _WateringProgressDialogState();
+}
+
+class _WateringProgressDialogState extends State<WateringProgressDialog> with TickerProviderStateMixin {
+  late WateringProgressController _controller;
+  
+  @override
+  void initState() {
+    super.initState();
+    _controller = WateringProgressController();
+    _controller.init(this);
+  }
+  
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+  
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      child: Center(
+        child: AnimatedBuilder(
+          animation: _controller.progress,
+          builder: (context, child) {
+            int percentage = ((_controller.progress.value) * 100).toInt();
+            
+            return Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                // Water drop with percentage
+                SizedBox(
+                  width: 200,
+                  height: 280,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      // Animated water drop background
+                      CustomPaint(
+                        painter: WaterDropPainter(
+                          fillPercentage: _controller.progress.value,
+                        ),
+                        size: const Size(200, 280),
+                      ),
+                      // Percentage text in center
+                      Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            '$percentage%',
+                            style: const TextStyle(
+                              fontSize: 56,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Watering',
+                            style: TextStyle(
+                              fontSize: 16,
+                              color: Colors.white70,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+                // Message
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.1),
+                        blurRadius: 20,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'The plant is getting watered',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: Colors.green[700],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        widget.plantName,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          color: Colors.grey,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      // Linear progress bar
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: LinearProgressIndicator(
+                          value: _controller.progress.value,
+                          minHeight: 6,
+                          backgroundColor: Colors.grey[200],
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            Colors.blue[400]!,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      // OK button
+                      SizedBox(
+                        width: double.infinity,
+                        height: 44,
+                        child: ElevatedButton(
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.blue[500],
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          child: const Text(
+                            'OK',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+// Custom painter for water drop shape with filling animation
+class WaterDropPainter extends CustomPainter {
+  final double fillPercentage;
+  
+  WaterDropPainter({required this.fillPercentage});
+  
+  @override
+  void paint(Canvas canvas, Size size) {
+    final borderPaint = Paint()
+      ..color = Colors.blue[600]!
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3;
+    
+    final centerX = size.width / 2;
+    final centerY = size.height / 2;
+    
+    // Draw water drop outline (teardrop shape with rounded top)
+    final path = Path();
+    
+    final topRadius = size.width * 0.28;  // Bigger top
+    final topCenterY = centerY - size.height * 0.12;
+    
+    // Start from the top of the circle
+    path.moveTo(centerX, topCenterY - topRadius);
+    
+    // Right arc of the circle
+    path.arcToPoint(
+      Offset(centerX + topRadius, topCenterY),
+      radius: Radius.circular(topRadius),
+      clockwise: true,
+    );
+    
+    // Right curve down to point
+    path.quadraticBezierTo(
+      centerX + size.width * 0.4,
+      centerY + size.height * 0.2,
+      centerX,
+      centerY + size.height * 0.5,
+    );
+    
+    // Left curve back up
+    path.quadraticBezierTo(
+      centerX - size.width * 0.4,
+      centerY + size.height * 0.2,
+      centerX - topRadius,
+      topCenterY,
+    );
+    
+    // Left arc back to top
+    path.arcToPoint(
+      Offset(centerX, topCenterY - topRadius),
+      radius: Radius.circular(topRadius),
+      clockwise: true,
+    );
+    
+    path.close();
+    
+    canvas.drawPath(path, borderPaint);
+    
+    // Draw the water fill
+    final waterPath = Path();
+    
+    waterPath.moveTo(centerX, topCenterY - topRadius);
+    
+    waterPath.arcToPoint(
+      Offset(centerX + topRadius, topCenterY),
+      radius: Radius.circular(topRadius),
+      clockwise: true,
+    );
+    
+    waterPath.quadraticBezierTo(
+      centerX + size.width * 0.4,
+      centerY + size.height * 0.2,
+      centerX,
+      centerY + size.height * 0.5,
+    );
+    
+    waterPath.quadraticBezierTo(
+      centerX - size.width * 0.4,
+      centerY + size.height * 0.2,
+      centerX - topRadius,
+      topCenterY,
+    );
+    
+    waterPath.arcToPoint(
+      Offset(centerX, topCenterY - topRadius),
+      radius: Radius.circular(topRadius),
+      clockwise: true,
+    );
+    
+    waterPath.close();
+    
+    // Draw fill with gradient
+    final gradient = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        Colors.blue[300]!,
+        Colors.blue[600]!,
+      ],
+    );
+    
+    final rect = Rect.fromLTWH(0, 0, size.width, size.height);
+    final gradientPaint = Paint()
+      ..shader = gradient.createShader(rect)
+      ..style = PaintingStyle.fill;
+    
+    // Clip to fill percentage - stretch fill across full teardrop height
+    canvas.save();
+    final clipPath = Path();
+    final dropTopY = topCenterY - topRadius;
+    final dropBottomY = centerY + size.height * 0.5;
+    final dropHeight = dropBottomY - dropTopY;
+    final fillHeight = dropHeight * fillPercentage;
+    clipPath.addRect(Rect.fromLTWH(
+      0,
+      dropBottomY - fillHeight,
+      size.width,
+      fillHeight,
+    ));
+    canvas.clipPath(clipPath);
+    canvas.drawPath(waterPath, gradientPaint);
+    canvas.restore();
+  }
+  
+  @override
+  bool shouldRepaint(WaterDropPainter oldDelegate) {
+    return oldDelegate.fillPercentage != fillPercentage;
+  }
+}
+
+// Floating teardrop confetti particle
+class FloatingTeardrop extends StatefulWidget {
+  final Offset startPosition;
+  final Offset endPosition;
+  final double size;
+  final Duration duration;
+  final int index;
+  final VoidCallback onComplete;
+  
+  const FloatingTeardrop({
+    super.key,
+    required this.startPosition,
+    required this.endPosition,
+    required this.size,
+    required this.duration,
+    required this.index,
+    required this.onComplete,
+  });
+
+  @override
+  State<FloatingTeardrop> createState() => _FloatingTeardropState();
+}
+
+class _FloatingTeardropState extends State<FloatingTeardrop> with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<Offset> _offsetAnimation;
+  late Animation<double> _opacityAnimation;
+  
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      duration: widget.duration,
+      vsync: this,
+    );
+    
+    _offsetAnimation = Tween<Offset>(
+      begin: widget.startPosition,
+      end: widget.endPosition,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
+    
+    _opacityAnimation = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.7, 1.0, curve: Curves.easeOut),
+      ),
+    );
+    
+    _controller.forward().then((_) {
+      widget.onComplete();
+    });
+  }
+  
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+  
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        return Positioned(
+          left: _offsetAnimation.value.dx,
+          top: _offsetAnimation.value.dy,
+          child: Opacity(
+            opacity: _opacityAnimation.value,
+            child: SizedBox(
+              width: widget.size,
+              height: widget.size * 1.4,
+              child: CustomPaint(
+                painter: MiniWaterDropPainter(fillPercentage: 1.0),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// Mini water drop painter for confetti
+class MiniWaterDropPainter extends CustomPainter {
+  final double fillPercentage;
+  
+  MiniWaterDropPainter({required this.fillPercentage});
+  
+  @override
+  void paint(Canvas canvas, Size size) {
+    final borderPaint = Paint()
+      ..color = Colors.blue[600]!
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    
+    final centerX = size.width / 2;
+    final centerY = size.height / 2;
+    
+    final path = Path();
+    
+    final topRadius = size.width * 0.28;
+    final topCenterY = centerY - size.height * 0.12;
+    
+    path.moveTo(centerX, topCenterY - topRadius);
+    
+    path.arcToPoint(
+      Offset(centerX + topRadius, topCenterY),
+      radius: Radius.circular(topRadius),
+      clockwise: true,
+    );
+    
+    path.quadraticBezierTo(
+      centerX + size.width * 0.4,
+      centerY + size.height * 0.2,
+      centerX,
+      centerY + size.height * 0.5,
+    );
+    
+    path.quadraticBezierTo(
+      centerX - size.width * 0.4,
+      centerY + size.height * 0.2,
+      centerX - topRadius,
+      topCenterY,
+    );
+    
+    path.arcToPoint(
+      Offset(centerX, topCenterY - topRadius),
+      radius: Radius.circular(topRadius),
+      clockwise: true,
+    );
+    
+    path.close();
+    
+    canvas.drawPath(path, borderPaint);
+    
+    // Draw fill
+    final waterPath = Path();
+    
+    waterPath.moveTo(centerX, topCenterY - topRadius);
+    
+    waterPath.arcToPoint(
+      Offset(centerX + topRadius, topCenterY),
+      radius: Radius.circular(topRadius),
+      clockwise: true,
+    );
+    
+    waterPath.quadraticBezierTo(
+      centerX + size.width * 0.4,
+      centerY + size.height * 0.2,
+      centerX,
+      centerY + size.height * 0.5,
+    );
+    
+    waterPath.quadraticBezierTo(
+      centerX - size.width * 0.4,
+      centerY + size.height * 0.2,
+      centerX - topRadius,
+      topCenterY,
+    );
+    
+    waterPath.arcToPoint(
+      Offset(centerX, topCenterY - topRadius),
+      radius: Radius.circular(topRadius),
+      clockwise: true,
+    );
+    
+    waterPath.close();
+    
+    final gradient = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        Colors.blue[300]!,
+        Colors.blue[600]!,
+      ],
+    );
+    
+    final rect = Rect.fromLTWH(0, 0, size.width, size.height);
+    final gradientPaint = Paint()
+      ..shader = gradient.createShader(rect)
+      ..style = PaintingStyle.fill;
+    
+    canvas.save();
+    final clipPath = Path();
+    final dropTopY = topCenterY - topRadius;
+    final dropBottomY = centerY + size.height * 0.5;
+    final dropHeight = dropBottomY - dropTopY;
+    final fillHeight = dropHeight * fillPercentage;
+    clipPath.addRect(Rect.fromLTWH(
+      0,
+      dropBottomY - fillHeight,
+      size.width,
+      fillHeight,
+    ));
+    canvas.clipPath(clipPath);
+    canvas.drawPath(waterPath, gradientPaint);
+    canvas.restore();
+  }
+  
+  @override
+  bool shouldRepaint(MiniWaterDropPainter oldDelegate) {
+    return oldDelegate.fillPercentage != fillPercentage;
+  }
+}
+
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
-  // Load environment variables
   await dotenv.load(fileName: ".env");
   
-  // Initialize Firebase (uses GoogleService-Info.plist automatically)
   await Firebase.initializeApp();
   
   runApp(const SmartPlantMonitorApp());
@@ -38,14 +561,11 @@ class SmartPlantMonitorApp extends StatelessWidget {
         primarySwatch: Colors.green,
         useMaterial3: true,
       ),
-      home: const HomeScreen(), // ⭐ Changed to HomeScreen
+      home: const HomeScreen(), 
     );
   }
 }
 
-// =============================================================================
-// HOME SCREEN - Shows list of devices from Firebase
-// =============================================================================
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -54,23 +574,12 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('🌱 My Plants'),
+        title: const Text('My Plants'),
         elevation: 2,
       ),
       body: StreamBuilder(
         stream: FirebaseDatabase.instance.ref('devices').onValue,
         builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
-          // Debug logging
-          print('🔍 Firebase Stream State: ${snapshot.connectionState}');
-          print('🔍 Has Data: ${snapshot.hasData}');
-          print('🔍 Has Error: ${snapshot.hasError}');
-          if (snapshot.hasData) {
-            print('🔍 Data: ${snapshot.data!.snapshot.value}');
-          }
-          if (snapshot.hasError) {
-            print('🔍 Error: ${snapshot.error}');
-          }
-          
           if (snapshot.hasError) {
             return Center(
               child: Column(
@@ -410,7 +919,7 @@ class DeviceCard extends StatelessWidget {
 // DEVICE DETAIL SCREEN - Shows detailed info and history
 // =============================================================================
 
-class DeviceDetailScreen extends StatelessWidget {
+class DeviceDetailScreen extends StatefulWidget {
   final String deviceId;
   final String deviceName;
 
@@ -421,23 +930,203 @@ class DeviceDetailScreen extends StatelessWidget {
   });
 
   @override
+  State<DeviceDetailScreen> createState() => _DeviceDetailScreenState();
+}
+
+class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
+  late StreamSubscription<DatabaseEvent> _wateringSubscription;
+  bool _isWatering = false;
+  
+  @override
+  void initState() {
+    super.initState();
+    _setupWateringListener();
+    // _startPolling(); // Disabled - listener is reliable enough
+  }
+  
+  void _setupWateringListener() {
+    try {
+      debugPrint('Setting up watering listener for device: ${widget.deviceId}');
+      
+      // Listen to the entire device and extract watering field
+      _wateringSubscription = FirebaseDatabase.instance
+          .ref('devices/${widget.deviceId}')
+          .onValue
+          .listen(
+            (DatabaseEvent event) {
+              if (!mounted) return;
+              
+              // Extract the watering value from the device data
+              bool isWateringNow = false;
+              final snapshot = event.snapshot;
+              
+              if (snapshot.value != null) {
+                try {
+                  if (snapshot.value is Map) {
+                    final deviceData = Map<String, dynamic>.from(snapshot.value as Map);
+                    
+                    // Try to get watering directly
+                    var wateringValue = deviceData['watering'];
+                    
+                    // If watering is a map like {watering: true}, extract it
+                    if (wateringValue is Map) {
+                      final wateringMap = Map<String, dynamic>.from(wateringValue);
+                      wateringValue = wateringMap['watering'];
+                    }
+                    
+                    if (wateringValue is bool) {
+                      isWateringNow = wateringValue;
+                    } else if (wateringValue is int) {
+                      isWateringNow = wateringValue == 1;
+                    } else if (wateringValue == null) {
+                      isWateringNow = false;
+                    } else {
+                      debugPrint('Unexpected watering value type: ${wateringValue.runtimeType}, value: $wateringValue');
+                      isWateringNow = false;
+                    }
+                  }
+                } catch (e) {
+                  debugPrint('Error parsing watering data: $e');
+                  isWateringNow = false;
+                }
+              }
+              
+              debugPrint('Listener: Watering status changed: isWateringNow=$isWateringNow, _isWatering=$_isWatering');
+              
+              // Only show dialog if currently not watering AND watering just started
+              if (isWateringNow && !_isWatering) {
+                debugPrint('Listener: Watering STARTED! Showing dialog...');
+                _isWatering = true;
+                
+                // Update lastWatered timestamp when watering starts
+                _updateLastWateredTimestamp();
+                
+                _showWateringDialog();
+              } 
+              // Only close dialog if was watering AND watering just stopped
+              else if (!isWateringNow && _isWatering) {
+                debugPrint('Watering stopped! Closing dialog...');
+                _isWatering = false;
+                // Try to pop only if a dialog is actually shown
+                if (mounted) {
+                  try {
+                    Navigator.of(context).pop();
+                  } catch (e) {
+                    debugPrint('Error closing watering dialog: $e');
+                  }
+                }
+              }
+            },
+            onError: (error) {
+              debugPrint('Error listening to watering status: $error');
+            },
+          );
+    } catch (e) {
+      debugPrint('Error setting up watering listener: $e');
+    }
+  }
+  
+  void _updateLastWateredTimestamp() async {
+    try {
+      await FirebaseDatabase.instance
+          .ref('devices/${widget.deviceId}/lastWatered')
+          .set(DateTime.now().millisecondsSinceEpoch);
+      debugPrint('Updated lastWatered timestamp');
+    } catch (e) {
+      debugPrint('Error updating lastWatered timestamp: $e');
+    }
+  }
+  
+  void _showWateringDialog() {
+    if (!mounted) return;
+    
+    debugPrint('Showing watering dialog for: ${widget.deviceName}');
+    
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => WateringProgressDialog(
+        plantName: widget.deviceName,
+      ),
+    ).then((_) {
+      debugPrint('Watering dialog closed');
+      if (mounted) {
+        _isWatering = false;
+      }
+    });
+  }
+  
+  @override
+  void dispose() {
+    _wateringSubscription.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(deviceName),
+        title: Text(widget.deviceName),
         actions: [
           IconButton(
             icon: const Icon(Icons.delete_outline),
             tooltip: 'Delete Device',
-            onPressed: () => _showDeleteConfirmation(context, deviceId, deviceName),
+            onPressed: () => _showDeleteConfirmation(context, widget.deviceId, widget.deviceName),
           ),
         ],
       ),
       body: StreamBuilder(
-        stream: FirebaseDatabase.instance.ref('devices/$deviceId').onValue,
+        stream: FirebaseDatabase.instance.ref('devices/${widget.deviceId}').onValue,
         builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
+          // Handle connection state
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 16),
+                  Text('Loading device data...'),
+                ],
+              ),
+            );
+          }
+          
+          // Handle errors
+          if (snapshot.hasError) {
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.error_outline, size: 80, color: Colors.red),
+                  const SizedBox(height: 16),
+                  Text('Error loading device: ${snapshot.error}'),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Go Back'),
+                  ),
+                ],
+              ),
+            );
+          }
+          
           if (!snapshot.hasData || snapshot.data!.snapshot.value == null) {
-            return const Center(child: CircularProgressIndicator());
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.info_outline, size: 80, color: Colors.blue),
+                  const SizedBox(height: 16),
+                  const Text('Device data not found'),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Go Back'),
+                  ),
+                ],
+              ),
+            );
           }
 
           Map<String, dynamic> data =
@@ -445,6 +1134,40 @@ class DeviceDetailScreen extends StatelessWidget {
 
           int moisture = data['moisture'] ?? 0;
           int temperature = data['temperature'] ?? 0;
+          
+          // Get last watered timestamp
+          dynamic lastWateredRaw = data['lastWatered'];
+          String lastWateredText = 'Never';
+          if (lastWateredRaw != null) {
+            try {
+              int timestamp = 0;
+              if (lastWateredRaw is int) {
+                timestamp = lastWateredRaw;
+              } else if (lastWateredRaw is String) {
+                timestamp = int.parse(lastWateredRaw);
+              }
+              
+              if (timestamp > 0) {
+                final dateTime = DateTime.fromMillisecondsSinceEpoch(timestamp);
+                final now = DateTime.now();
+                final difference = now.difference(dateTime);
+                
+                if (difference.inMinutes < 1) {
+                  lastWateredText = 'Just now';
+                } else if (difference.inHours < 1) {
+                  lastWateredText = '${difference.inMinutes}m ago';
+                } else if (difference.inDays < 1) {
+                  lastWateredText = '${difference.inHours}h ago';
+                } else if (difference.inDays < 7) {
+                  lastWateredText = '${difference.inDays}d ago';
+                } else {
+                  lastWateredText = '${dateTime.month}/${dateTime.day} ${dateTime.hour}:${dateTime.minute.toString().padLeft(2, '0')}';
+                }
+              }
+            } catch (e) {
+              debugPrint('Error parsing lastWatered timestamp: $e');
+            }
+          }
           
           // Check for plant info
           final plantInfoRaw = data['plantInfo'];
@@ -492,6 +1215,24 @@ class DeviceDetailScreen extends StatelessWidget {
 
                 const SizedBox(height: 16),
 
+                // Last Watered Card
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.water_drop, color: Colors.blue),
+                    title: const Text('Last Watered'),
+                    trailing: Text(
+                      lastWateredText,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.blue,
+                      ),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
                 // Temperature
                 Card(
                   child: ListTile(
@@ -521,7 +1262,7 @@ class DeviceDetailScreen extends StatelessWidget {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               const Text(
-                                '🌱 Plant Care',
+                                'Plant Care',
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.bold,
@@ -533,8 +1274,8 @@ class DeviceDetailScreen extends StatelessWidget {
                                     context,
                                     MaterialPageRoute(
                                       builder: (context) => PlantIdentificationScreen(
-                                        deviceId: deviceId,
-                                        currentDeviceName: deviceName,
+                                        deviceId: widget.deviceId,
+                                        currentDeviceName: widget.deviceName,
                                       ),
                                     ),
                                   );
@@ -555,7 +1296,7 @@ class DeviceDetailScreen extends StatelessWidget {
                           if (plantInfo['watering'] != null) ...[
                             const SizedBox(height: 8),
                             const Text(
-                              '💧 Watering',
+                              'Watering',
                               style: TextStyle(fontWeight: FontWeight.w500),
                             ),
                             const SizedBox(height: 4),
@@ -567,7 +1308,7 @@ class DeviceDetailScreen extends StatelessWidget {
                           if (plantInfo['light'] != null) ...[
                             const SizedBox(height: 12),
                             const Text(
-                              '☀️ Light Requirements',
+                              'Light Requirements',
                               style: TextStyle(fontWeight: FontWeight.w500),
                             ),
                             const SizedBox(height: 4),
@@ -579,7 +1320,7 @@ class DeviceDetailScreen extends StatelessWidget {
                           if (plantInfo['soil'] != null) ...[
                             const SizedBox(height: 12),
                             const Text(
-                              '🌿 Soil Type',
+                              'Soil Type',
                               style: TextStyle(fontWeight: FontWeight.w500),
                             ),
                             const SizedBox(height: 4),
@@ -634,31 +1375,173 @@ class DeviceDetailScreen extends StatelessWidget {
                   const SizedBox(height: 8),
                 ],
 
+                const SizedBox(height: 16),
+
+                // Auto-Watering Control (if plant info exists)
+                if (hasPlantInfo)
+                  Card(
+                    color: Colors.blue[50],
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Automatic Watering',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  SizedBox(height: 4),
+                                  Text(
+                                    'ESP32 waters automatically when needed',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.grey,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Switch(
+                                value: plantInfo['autoWateringEnabled'] as bool? ?? false,
+                                onChanged: (value) async {
+                                  try {
+                                    await FirebaseDatabase.instance
+                                        .ref('devices/${widget.deviceId}/plantInfo/autoWateringEnabled')
+                                        .set(value);
+                                    
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            value ? 'Auto-watering enabled' : 'Auto-watering disabled',
+                                          ),
+                                          backgroundColor: value ? Colors.green : Colors.orange,
+                                          duration: const Duration(seconds: 2),
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text('Error updating setting: $e'),
+                                          backgroundColor: Colors.red,
+                                        ),
+                                      );
+                                    }
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'Tip: Turn off when first adding the plant to soil. Enable once the sensor is properly buried in the soil.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey[700],
+                                fontStyle: FontStyle.italic,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
                 const SizedBox(height: 24),
 
-                // Action Button
-                SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton.icon(
-                    onPressed: () {
-                      // TODO: Add watering log functionality
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('💧 Watered! (Feature coming soon)'),
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.water_drop),
-                    label: const Text('Mark as Watered'),
+                // Action Button - Only show when auto-watering is disabled
+                if (!hasPlantInfo || !(plantInfo['autoWateringEnabled'] as bool? ?? false))
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton.icon(
+                      onPressed: () async {
+                        // Update lastWatered timestamp in Firebase
+                        try {
+                          await FirebaseDatabase.instance
+                              .ref('devices/${widget.deviceId}/lastWatered')
+                              .set(DateTime.now().millisecondsSinceEpoch);
+                        } catch (e) {
+                          debugPrint('Error updating lastWatered: $e');
+                        }
+                        
+                        // Show snackbar
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Watered!'),
+                            duration: Duration(seconds: 1),
+                          ),
+                        );
+                        
+                        // Show confetti teardrops
+                        _showTearDropConfetti(context);
+                      },
+                      icon: const Icon(Icons.water_drop),
+                      label: const Text('Mark as Watered'),
+                    ),
                   ),
-                ),
               ],
             ),
           );
         },
       ),
     );
+  }
+
+  void _showTearDropConfetti(BuildContext context) {
+    // Get screen size to calculate approximate button position
+    final screenSize = MediaQuery.of(context).size;
+    
+    // Button is roughly centered horizontally and near the bottom
+    final centerX = screenSize.width / 2;
+    final centerY = screenSize.height - 100; // Approximate button position
+    
+    // Get the overlay
+    final overlay = Overlay.of(context);
+    
+    // Create 8 teardrops radiating outward from button (confetti style)
+    for (int i = 0; i < 8; i++) {
+      // Angle around the circle (0 to 360 degrees, in radians)
+      final angle = (i / 8) * 2 * pi;
+      final distance = 100.0; // How far from button they travel
+      
+      // Calculate end position using trigonometry (spreads outward in all directions)
+      final endX = centerX + (distance * cos(angle));
+      final endY = centerY + (distance * sin(angle)) - 80; // Move up more
+      
+      late OverlayEntry tearDropEntry;
+      
+      tearDropEntry = OverlayEntry(
+        builder: (context) => FloatingTeardrop(
+          startPosition: Offset(centerX, centerY),
+          endPosition: Offset(endX, endY),
+          size: 20,
+          duration: const Duration(milliseconds: 1200),
+          index: i,
+          onComplete: () {
+            tearDropEntry.remove();
+          },
+        ),
+      );
+      
+      overlay.insert(tearDropEntry);
+    }
   }
 
   Widget _buildInfoRow(String label, String value) {
@@ -852,17 +1735,15 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
     });
 
     try {
-      debugPrint('🔍 Checking Bluetooth state...');
+      debugPrint('Checking Bluetooth state...');
       
-      // Wait for Bluetooth to be in a known state (powered on)
-      // This fixes the CBManagerStateUnknown error on first launch
       int waitAttempts = 0;
       while (waitAttempts < 10) {
         final bluetoothState = FlutterBluePlus.adapterStateNow;
-        debugPrint('📱 Bluetooth state: $bluetoothState');
+        debugPrint('Bluetooth state: $bluetoothState');
         
         if (bluetoothState == BluetoothAdapterState.on) {
-          debugPrint('✅ Bluetooth is powered on, starting scan...');
+          debugPrint('Bluetooth is powered on, starting scan...');
           break;
         }
         
@@ -871,25 +1752,23 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
           throw Exception('Bluetooth is ${bluetoothState.toString().split('.').last}. Please turn on Bluetooth.');
         }
         
-        // State is unknown, wait a bit and retry
-        debugPrint('⏳ Bluetooth state is unknown, waiting...');
+        debugPrint('Bluetooth state is unknown, waiting...');
         await Future.delayed(const Duration(milliseconds: 500));
         waitAttempts++;
       }
       
-      debugPrint('🔍 Starting BLE scan...');
+      debugPrint('Starting BLE scan...');
       
       await FlutterBluePlus.startScan(
         timeout: const Duration(seconds: 15),
       );
 
       _scanSubscription = FlutterBluePlus.scanResults.listen((results) {
-        debugPrint('📡 Found ${results.length} devices');
+        debugPrint('Found ${results.length} devices');
         
-        // Debug: Print ALL device names to see what's being found
         for (var r in results) {
           if (r.device.platformName.isNotEmpty) {
-            debugPrint('  📱 Device: ${r.device.platformName} (${r.device.remoteId})');
+            debugPrint('Device: ${r.device.platformName} (${r.device.remoteId})');
           }
         }
         
@@ -900,16 +1779,16 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
         });
         
         if (_scanResults.isNotEmpty) {
-          debugPrint('✅ Found PlantSensor devices: ${_scanResults.length}');
+          debugPrint('Found PlantSensor devices: ${_scanResults.length}');
         }
       });
 
       await Future.delayed(const Duration(seconds: 15));
       await FlutterBluePlus.stopScan();
       
-      debugPrint('🛑 Scan complete. Found ${_scanResults.length} plant sensors');
+      debugPrint('Scan complete. Found ${_scanResults.length} plant sensors');
     } catch (e) {
-      debugPrint('❌ Error scanning: $e');
+      debugPrint('Error scanning: $e');
       _showError('Scanning failed: $e');
     }
 
@@ -933,7 +1812,7 @@ class _DeviceScanScreenState extends State<DeviceScanScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('🔍 Add New Sensor'),
+        title: const Text('Add New Sensor'),
         elevation: 2,
       ),
       body: Column(
@@ -1170,28 +2049,28 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
     });
 
     try {
-      debugPrint('🔌 Connecting to ${widget.device.platformName}...');
+      debugPrint('Connecting to ${widget.device.platformName}...');
       
       await widget.device.connect(
         timeout: const Duration(seconds: 20),
         autoConnect: false,
       );
 
-      debugPrint('✅ Connected! Discovering services...');
+      debugPrint('Connected! Discovering services...');
 
       setState(() {
         _statusMessage = 'Discovering services...';
       });
 
       List<BluetoothService> services = await widget.device.discoverServices();
-      debugPrint('📋 Found ${services.length} services');
+      debugPrint('Found ${services.length} services');
 
       BluetoothService? plantService;
       for (var service in services) {
-        debugPrint('   Service: ${service.uuid}');
+        debugPrint('Service: ${service.uuid}');
         if (_matchesUuid(service.uuid.toString(), SERVICE_UUID)) {
           plantService = service;
-          debugPrint('✅ Found plant sensor service!');
+          debugPrint('Found plant sensor service!');
           break;
         }
       }
@@ -1209,7 +2088,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
       for (var char in plantService.characteristics) {
         final charUuid = char.uuid.toString();
-        debugPrint('   Characteristic: $charUuid');
+        debugPrint('Characteristic: $charUuid');
         if (_matchesUuid(charUuid, CHAR_UUID_SSID)) ssidChar = char;
         if (_matchesUuid(charUuid, CHAR_UUID_PASS)) passChar = char;
         if (_matchesUuid(charUuid, CHAR_UUID_NAME)) nameChar = char;
@@ -1217,7 +2096,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
       }
 
       if (ssidChar != null) {
-        debugPrint('📤 Sending SSID: ${_ssidController.text}');
+        debugPrint('Sending SSID: ${_ssidController.text}');
         await ssidChar.write(_ssidController.text.codeUnits, withoutResponse: false);
         await Future.delayed(const Duration(milliseconds: 300));
       } else {
@@ -1225,7 +2104,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
       }
 
       if (passChar != null) {
-        debugPrint('📤 Sending password (length: ${_passwordController.text.length})');
+        debugPrint('Sending password (length: ${_passwordController.text.length})');
         await passChar.write(_passwordController.text.codeUnits, withoutResponse: false);
         await Future.delayed(const Duration(milliseconds: 300));
       } else {
@@ -1233,7 +2112,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
       }
 
       if (nameChar != null) {
-        debugPrint('📤 Sending device name: ${_deviceNameController.text}');
+        debugPrint('Sending device name: ${_deviceNameController.text}');
         await nameChar.write(_deviceNameController.text.codeUnits, withoutResponse: false);
         await Future.delayed(const Duration(milliseconds: 300));
       }
@@ -1243,14 +2122,14 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
       });
 
       if (provChar != null) {
-        debugPrint('📤 Sending provision complete signal');
+        debugPrint('Sending provision complete signal');
         await provChar.write([0x01], withoutResponse: false);
         await Future.delayed(const Duration(milliseconds: 500));
       } else {
         throw Exception('Provision characteristic not found');
       }
 
-      debugPrint('✅ Provisioning complete!');
+      debugPrint('Provisioning complete!');
 
       setState(() {
         _statusMessage = 'Success! Sensor is connecting to WiFi...';
@@ -1261,10 +2140,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
       if (mounted) {
         _showSuccessDialog();
       }
-    } catch (e) {
-      debugPrint('❌ Provisioning error: $e');
-      _showError('Failed: $e');
-      
       try {
         await widget.device.disconnect();
       } catch (_) {}
@@ -1315,7 +2190,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
             Text('Network: ${_ssidController.text}'),
             const SizedBox(height: 16),
             const Text(
-              '🌱 Next: Add plant information',
+              'Next: Add plant information',
               style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w500,

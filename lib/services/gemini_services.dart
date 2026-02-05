@@ -163,8 +163,7 @@ class GeminiService {
         // If 503 (overloaded) and retries left, wait and retry
         if (response.statusCode == 503 && retryCount < maxRetries) {
           retryCount++;
-          final waitSeconds = retryCount * 2; // 2s, 4s, 6s
-          print('⚠️ Gemini API overloaded. Retry $retryCount/$maxRetries in ${waitSeconds}s...');
+          final waitSeconds = retryCount * 2;
           await Future.delayed(Duration(seconds: waitSeconds));
           continue;
         }
@@ -222,20 +221,7 @@ class GeminiService {
 
       return PlantIdentification.fromJson(plantData);
     } catch (e) {
-      print('Gemini API Error: $e');
       rethrow;
-    }
-  }
-
-  Future<bool> testConnection() async {
-    try {
-      final response = await http.get(
-        Uri.parse('$_apiEndpoint?key=$apiKey'),
-      );
-      return response.statusCode == 400; // 400 = valid key but missing body
-    } catch (e) {
-      print('API Test Error: $e');
-      return false;
     }
   }
 }

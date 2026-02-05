@@ -11,30 +11,19 @@ dependencies:
   flutter:
     sdk: flutter
   
-  # BLE Communication
   flutter_blue_plus: ^1.32.0
-  
-  # Firebase
   firebase_core: ^2.24.0
   firebase_database: ^10.4.0
-  firebase_storage: ^11.6.0  # ⭐ NEW: For uploading photos
-  
-  # UI & State Management
-  provider: ^6.1.0
-  
-  # Camera & Images
-  image_picker: ^1.0.7        # ⭐ NEW: Camera access
-  image: ^4.1.7               # ⭐ NEW: Image processing
-  
-  # HTTP & API
-  http: ^1.2.0                # ⭐ NEW: Gemini API calls
-  flutter_dotenv: ^5.1.0      # ⭐ Environment variables
-  
-  # Utilities
+  firebase_storage: ^11.6.0
+  image_picker: ^1.0.7
+  image: ^4.1.7
+  http: ^1.2.0
+  flutter_dotenv: ^5.1.0
   permission_handler: ^11.0.1
+  provider: ^6.1.0
   shared_preferences: ^2.2.2
   intl: ^0.18.1
-  uuid: ^4.3.3                # ⭐ NEW: Generate UUIDs
+  uuid: ^4.3.3
 
 dev_dependencies:
   flutter_test:
@@ -44,7 +33,6 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   
-  # ⭐ NEW: Add assets folder for plant icons
   assets:
     - assets/images/
     - .env

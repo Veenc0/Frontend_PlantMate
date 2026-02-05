@@ -166,7 +166,7 @@ class _PlantIdentificationScreenState
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('✅ Plant information saved!'),
+          content: Text('Plant information saved!'),
           backgroundColor: Colors.green,
         ),
       );

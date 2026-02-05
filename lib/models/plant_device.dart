@@ -11,6 +11,7 @@ class PlantInfo {
   final String soil;
   final int minMoistureThreshold;
   final int maxMoistureThreshold;
+  final bool autoWateringEnabled; // Control automatic watering relay
   final String? photoUrl;
   final DateTime? identifiedAt;
   final int? thresholdsVersion; // Timestamp for ESP32 to detect threshold changes
@@ -25,6 +26,7 @@ class PlantInfo {
     required this.soil,
     required this.minMoistureThreshold,
     required this.maxMoistureThreshold,
+    this.autoWateringEnabled = false,
     this.photoUrl,
     this.identifiedAt,
     this.thresholdsVersion,
@@ -41,6 +43,7 @@ class PlantInfo {
       soil: map['soil'] as String? ?? 'Well-draining soil',
       minMoistureThreshold: map['minMoistureThreshold'] as int? ?? 30,
       maxMoistureThreshold: map['maxMoistureThreshold'] as int? ?? 70,
+      autoWateringEnabled: map['autoWateringEnabled'] as bool? ?? false,
       photoUrl: map['photoUrl'] as String?,
       identifiedAt: map['identifiedAt'] != null
           ? DateTime.fromMillisecondsSinceEpoch(map['identifiedAt'] as int)
@@ -60,6 +63,7 @@ class PlantInfo {
       'soil': soil,
       'minMoistureThreshold': minMoistureThreshold,
       'maxMoistureThreshold': maxMoistureThreshold,
+      'autoWateringEnabled': autoWateringEnabled,
       if (photoUrl != null) 'photoUrl': photoUrl,
       if (identifiedAt != null)
         'identifiedAt': identifiedAt!.millisecondsSinceEpoch,
@@ -77,6 +81,7 @@ class PlantInfo {
     String? soil,
     int? minMoistureThreshold,
     int? maxMoistureThreshold,
+    bool? autoWateringEnabled,
     String? photoUrl,
     DateTime? identifiedAt,
     int? thresholdsVersion,
@@ -91,6 +96,7 @@ class PlantInfo {
       soil: soil ?? this.soil,
       minMoistureThreshold: minMoistureThreshold ?? this.minMoistureThreshold,
       maxMoistureThreshold: maxMoistureThreshold ?? this.maxMoistureThreshold,
+      autoWateringEnabled: autoWateringEnabled ?? this.autoWateringEnabled,
       photoUrl: photoUrl ?? this.photoUrl,
       identifiedAt: identifiedAt ?? this.identifiedAt,
       thresholdsVersion: thresholdsVersion ?? this.thresholdsVersion,
