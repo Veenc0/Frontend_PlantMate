@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 class PlantInfo {
   final bool identified;
-  final String identificationMethod; // 'gemini_api' or 'manual'
+  final String identificationMethod;
   final String species;
   final String commonName;
   final String watering;
@@ -11,10 +10,10 @@ class PlantInfo {
   final String soil;
   final int minMoistureThreshold;
   final int maxMoistureThreshold;
-  final bool autoWateringEnabled; // Control automatic watering relay
+  final bool autoWateringEnabled;
   final String? photoUrl;
   final DateTime? identifiedAt;
-  final int? thresholdsVersion; // Timestamp for ESP32 to detect threshold changes
+  final int? thresholdsVersion;
 
   PlantInfo({
     required this.identified,
@@ -104,41 +103,46 @@ class PlantInfo {
   }
 }
 
-class PlantDevice {
-  final String deviceId;
-  final String deviceName;
+// One physical sensor slot on an ESP32
+class SensorSlot {
+  final String sensorId; // 's0', 's1', etc.
   final int moisture;
   final int moistureRaw;
   final int temperature;
-  final String ipAddress;
-  final int rssi;
-  final DateTime timestamp;
+  final int timestamp;
+  final int? lastWatered;
+  final bool watering;
   final PlantInfo? plantInfo;
 
-  PlantDevice({
-    required this.deviceId,
-    required this.deviceName,
+  SensorSlot({
+    required this.sensorId,
     required this.moisture,
     required this.moistureRaw,
     required this.temperature,
-    required this.ipAddress,
-    required this.rssi,
     required this.timestamp,
+    this.lastWatered,
+    this.watering = false,
     this.plantInfo,
   });
 
-  factory PlantDevice.fromMap(String deviceId, Map<dynamic, dynamic> map) {
-    return PlantDevice(
-      deviceId: deviceId,
-      deviceName: map['deviceName'] as String? ?? 'Unknown Plant',
+  // Placeholder for a port that has never reported
+  factory SensorSlot.empty(String sensorId) => SensorSlot(
+        sensorId: sensorId,
+        moisture: 0,
+        moistureRaw: 0,
+        temperature: 0,
+        timestamp: 0,
+      );
+
+  factory SensorSlot.fromMap(String sensorId, Map<dynamic, dynamic> map) {
+    return SensorSlot(
+      sensorId: sensorId,
       moisture: map['moisture'] as int? ?? 0,
       moistureRaw: map['moistureRaw'] as int? ?? 0,
       temperature: map['temperature'] as int? ?? 0,
-      ipAddress: map['ipAddress'] as String? ?? '0.0.0.0',
-      rssi: map['rssi'] as int? ?? -100,
-      timestamp: map['timestamp'] != null
-          ? DateTime.fromMillisecondsSinceEpoch(map['timestamp'] as int)
-          : DateTime.now(),
+      timestamp: map['timestamp'] as int? ?? 0,
+      lastWatered: map['lastWatered'] as int?,
+      watering: _parseBool(map['watering']),
       plantInfo: map['plantInfo'] != null
           ? PlantInfo.fromMap(map['plantInfo'] as Map)
           : null,
@@ -147,103 +151,184 @@ class PlantDevice {
 
   Map<String, dynamic> toMap() {
     return {
-      'deviceName': deviceName,
       'moisture': moisture,
       'moistureRaw': moistureRaw,
       'temperature': temperature,
-      'ipAddress': ipAddress,
-      'rssi': rssi,
-      'timestamp': timestamp.millisecondsSinceEpoch,
+      'timestamp': timestamp,
+      if (lastWatered != null) 'lastWatered': lastWatered,
+      'watering': watering,
       if (plantInfo != null) 'plantInfo': plantInfo!.toMap(),
     };
   }
 
-  String get moistureStatus {
-    if (plantInfo != null) {
-      if (moisture < plantInfo!.minMoistureThreshold) {
-        return 'Needs Water';
-      } else if (moisture > plantInfo!.maxMoistureThreshold) {
-        return 'Well Watered';
-      } else {
-        return 'Good';
-      }
-    } else {
-      // Default thresholds
-      if (moisture < 30) return 'Needs Water';
-      if (moisture > 70) return 'Well Watered';
-      return 'Good';
-    }
+  // True only when the ESP has posted at least one reading for this port
+  bool get hasReading => timestamp > 0;
+
+  // Human-readable physical port label: s0 → "Port 1", s1 → "Port 2"
+  String get portLabel {
+    final idx = int.tryParse(sensorId.replaceFirst('s', '')) ?? 0;
+    return 'Port ${idx + 1}';
+  }
+
+  // Shows plant name when assigned, otherwise the port label
+  String get displayName => plantInfo?.commonName ?? portLabel;
+
+  int get minThreshold => plantInfo?.minMoistureThreshold ?? 30;
+  int get maxThreshold => plantInfo?.maxMoistureThreshold ?? 70;
+
+  MoistureState get moistureState {
+    if (moisture <= minThreshold) return MoistureState.critical;
+    if (moisture <= minThreshold + 5) return MoistureState.warning;
+    if (moisture > maxThreshold) return MoistureState.overwatered;
+    return MoistureState.healthy;
   }
 
   Color get moistureColor {
-    if (plantInfo != null) {
-      if (moisture < plantInfo!.minMoistureThreshold) {
-        return Colors.red;
-      } else if (moisture > plantInfo!.maxMoistureThreshold) {
-        return Colors.blue;
-      } else {
-        return Colors.green;
-      }
-    } else {
-      if (moisture < 30) return Colors.red;
-      if (moisture > 70) return Colors.blue;
-      return Colors.green;
+    switch (moistureState) {
+      case MoistureState.critical:
+        return const Color(0xFFE53935);
+      case MoistureState.warning:
+        return const Color(0xFFFB8C00);
+      case MoistureState.overwatered:
+        return const Color(0xFF1E88E5);
+      case MoistureState.healthy:
+        return const Color(0xFF43A047);
     }
   }
 
-  String get signalStrengthText {
-    if (rssi >= -50) return 'Excellent';
-    if (rssi >= -60) return 'Good';
-    if (rssi >= -70) return 'Fair';
-    return 'Weak';
-  }
-
-  int get signalStrengthBars {
-    if (rssi >= -50) return 4;
-    if (rssi >= -60) return 3;
-    if (rssi >= -70) return 2;
-    return 1;
-  }
-
-  String get lastUpdatedText {
-    final now = DateTime.now();
-    final difference = now.difference(timestamp);
-
-    if (difference.inSeconds < 60) {
-      return '${difference.inSeconds}s ago';
-    } else if (difference.inMinutes < 60) {
-      return '${difference.inMinutes}m ago';
-    } else if (difference.inHours < 24) {
-      return '${difference.inHours}h ago';
-    } else {
-      return DateFormat('MMM d, HH:mm').format(timestamp);
+  String get moistureLabel {
+    switch (moistureState) {
+      case MoistureState.critical:
+        return 'Needs water';
+      case MoistureState.warning:
+        return 'Getting dry';
+      case MoistureState.overwatered:
+        return 'Overwatered';
+      case MoistureState.healthy:
+        return 'Healthy';
     }
   }
 
-  bool get isIdentified => plantInfo?.identified ?? false;
-  
-  String get displayName => plantInfo?.commonName ?? deviceName;
-
-  PlantDevice copyWith({
-    String? deviceName,
+  SensorSlot copyWith({
     int? moisture,
     int? moistureRaw,
     int? temperature,
-    String? ipAddress,
-    int? rssi,
-    DateTime? timestamp,
+    int? timestamp,
+    int? lastWatered,
+    bool? watering,
     PlantInfo? plantInfo,
   }) {
-    return PlantDevice(
-      deviceId: deviceId,
-      deviceName: deviceName ?? this.deviceName,
+    return SensorSlot(
+      sensorId: sensorId,
       moisture: moisture ?? this.moisture,
       moistureRaw: moistureRaw ?? this.moistureRaw,
       temperature: temperature ?? this.temperature,
-      ipAddress: ipAddress ?? this.ipAddress,
-      rssi: rssi ?? this.rssi,
       timestamp: timestamp ?? this.timestamp,
+      lastWatered: lastWatered ?? this.lastWatered,
+      watering: watering ?? this.watering,
       plantInfo: plantInfo ?? this.plantInfo,
     );
   }
+}
+
+enum MoistureState { critical, warning, healthy, overwatered }
+
+// One ESP32 device with 1–5 sensor slots
+class PlantDevice {
+  final String deviceId;
+  final String status;
+  final int lastSeen;
+  final String? ipAddress;
+  final int? rssi;
+  final bool wakeRequest;
+  final Map<String, SensorSlot> sensors; // keyed by 's0'..'s4'
+  final int numSensors; // reported by the ESP via Firebase
+
+  PlantDevice({
+    required this.deviceId,
+    required this.status,
+    required this.lastSeen,
+    this.ipAddress,
+    this.rssi,
+    this.wakeRequest = false,
+    required this.sensors,
+    this.numSensors = 1,
+  });
+
+  factory PlantDevice.fromMap(String deviceId, Map<dynamic, dynamic> map) {
+    final sensorsRaw = map['sensors'];
+    final Map<String, SensorSlot> slots = {};
+    if (sensorsRaw is Map) {
+      sensorsRaw.forEach((k, v) {
+        if (v is Map) slots[k as String] = SensorSlot.fromMap(k, v);
+      });
+    }
+    return PlantDevice(
+      deviceId: deviceId,
+      status: map['status'] as String? ?? 'unknown',
+      lastSeen: map['lastSeen'] as int? ?? 0,
+      ipAddress: map['ipAddress'] as String?,
+      rssi: map['rssi'] as int?,
+      wakeRequest: _parseBool(map['wakeRequest']),
+      sensors: slots,
+      numSensors: map['numSensors'] as int? ?? 1,
+    );
+  }
+
+  bool get isOffline {
+    if (status == 'offline') return true;
+    if (status == 'online') return false;
+    return (DateTime.now().millisecondsSinceEpoch - lastSeen) > 300000;
+  }
+
+  // All ports the ESP has declared, filling in empty slots where no data exists yet.
+  // This is the canonical list to display in the UI.
+  List<SensorSlot> get allSlots {
+    return List.generate(numSensors, (i) {
+      final key = 's$i';
+      return sensors[key] ?? SensorSlot.empty(key);
+    });
+  }
+
+  // Sorted list of slots that have actually reported (for backward compat)
+  List<SensorSlot> get sensorList {
+    final list = sensors.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    return list.map((e) => e.value).toList();
+  }
+
+  int get totalSensors => numSensors;
+
+  // Only count slots that have reported — empty slots aren't really "critical"
+  int get criticalCount => allSlots
+      .where((s) => s.hasReading && s.moistureState == MoistureState.critical)
+      .length;
+
+  int get warningCount => allSlots
+      .where((s) => s.hasReading && s.moistureState == MoistureState.warning)
+      .length;
+
+  int get dryCount => criticalCount + warningCount;
+
+  String get lastSeenText {
+    if (lastSeen == 0) return 'Never';
+    final diff = DateTime.now()
+        .difference(DateTime.fromMillisecondsSinceEpoch(lastSeen));
+    if (diff.inSeconds < 60) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
+  }
+
+  SensorSlot? get worstSensor {
+    final active = allSlots.where((s) => s.hasReading).toList();
+    if (active.isEmpty) return null;
+    return active.reduce((a, b) => a.moisture < b.moisture ? a : b);
+  }
+}
+
+bool _parseBool(dynamic v) {
+  if (v is bool) return v;
+  if (v is int) return v == 1;
+  return false;
 }

@@ -9,6 +9,11 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 
 import 'screens/plant_identification_screen.dart';
+import 'config.dart';
+import 'mock/mock_data.dart';
+import 'models/plant_device.dart';
+import 'services/plant_data_service.dart';
+import 'theme.dart';
 
 // Watering animation controller for custom dialog
 class WateringProgressController {
@@ -540,13 +545,104 @@ class MiniWaterDropPainter extends CustomPainter {
 }
 
 
+// Compact moisture ring used in DeviceCard
+class MoistureRingPainter extends CustomPainter {
+  final double value; // 0.0–1.0
+  final Color color;
+
+  const MoistureRingPainter({required this.value, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2 - 5;
+
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = color.withValues(alpha: 0.12)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6,
+    );
+
+    if (value > 0) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        -pi / 2,
+        2 * pi * value,
+        false,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 6
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(MoistureRingPainter old) =>
+      old.value != value || old.color != color;
+}
+
+// Large arc gauge used in DeviceDetailScreen hero card
+class MoistureArcPainter extends CustomPainter {
+  final double value; // 0.0–1.0
+  final Color color;
+
+  const MoistureArcPainter({required this.value, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2 - 18;
+    const startAngle = pi * 0.75;
+    const totalSweep = pi * 1.5;
+
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      startAngle,
+      totalSweep,
+      false,
+      Paint()
+        ..color = const Color(0xFFEEEAE3)
+        ..strokeWidth = 18
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round,
+    );
+
+    if (value > 0) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        startAngle,
+        totalSweep * value,
+        false,
+        Paint()
+          ..color = color
+          ..strokeWidth = 18
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(MoistureArcPainter old) =>
+      old.value != value || old.color != color;
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
-  await dotenv.load(fileName: ".env");
-  
-  await Firebase.initializeApp();
-  
+
+  try {
+    await dotenv.load(fileName: ".env");
+  } catch (_) {}
+
+  if (!kMockMode) {
+    await Firebase.initializeApp();
+  }
+
   runApp(const SmartPlantMonitorApp());
 }
 
@@ -556,12 +652,10 @@ class SmartPlantMonitorApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Smart Plant Monitor',
-      theme: ThemeData(
-        primarySwatch: Colors.green,
-        useMaterial3: true,
-      ),
-      home: const HomeScreen(), 
+      title: 'PlantMate',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light(),
+      home: const HomeScreen(),
     );
   }
 }
@@ -574,87 +668,134 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('My Plants'),
-        elevation: 2,
+        title: const Text('PlantMate'),
       ),
-      body: StreamBuilder(
-        stream: FirebaseDatabase.instance.ref('devices').onValue,
-        builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
+      body: StreamBuilder<Map<String, dynamic>?>(
+        stream: PlantDataService.devicesStream(),
+        initialData: kMockMode ? MockData.devices : null,
+        builder: (context, AsyncSnapshot<Map<String, dynamic>?> snapshot) {
           if (snapshot.hasError) {
             return Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(Icons.error_outline, size: 80, color: Colors.red),
+                  Icon(Icons.error_outline, size: 64, color: Colors.red[300]),
                   const SizedBox(height: 16),
-                  Text('Error: ${snapshot.error}'),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Check Firebase console',
-                    style: TextStyle(fontSize: 14, color: Colors.grey[500]),
-                  ),
+                  Text('Something went wrong',
+                      style: TextStyle(
+                          fontSize: 16, color: AppColors.darkText)),
+                  const SizedBox(height: 4),
+                  Text('${snapshot.error}',
+                      style:
+                          TextStyle(fontSize: 13, color: AppColors.muted)),
                 ],
               ),
             );
           }
 
           if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          if (!snapshot.hasData || snapshot.data == null) {
             return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 16),
-                  const Text('Connecting to Firebase...'),
-                ],
+              child: Padding(
+                padding: const EdgeInsets.all(40),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 96,
+                      height: 96,
+                      decoration: BoxDecoration(
+                        color: AppColors.lightSage.withValues(alpha: 0.4),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.eco_outlined,
+                          size: 48, color: AppColors.good),
+                    ),
+                    const SizedBox(height: 24),
+                    const Text(
+                      'No plants yet',
+                      style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.darkText),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Tap "Add Plant" to connect your first sensor.',
+                      textAlign: TextAlign.center,
+                      style:
+                          TextStyle(fontSize: 14, color: AppColors.muted),
+                    ),
+                  ],
+                ),
               ),
             );
           }
 
-          if (!snapshot.hasData || snapshot.data!.snapshot.value == null) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.grass, size: 80, color: Colors.grey[300]),
-                  const SizedBox(height: 16),
-                  Text(
-                    'No plants yet!',
-                    style: TextStyle(fontSize: 18, color: Colors.grey[600]),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Waiting for ESP32 data...',
-                    style: TextStyle(fontSize: 14, color: Colors.grey[500]),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Make sure your ESP32 is:\n• Connected to WiFi\n• Sending data every 30 seconds',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: Colors.grey),
-                  ),
-                ],
-              ),
-            );
-          }
+          final devicesMap = snapshot.data!;
 
-          // Parse devices from Firebase
-          Map<dynamic, dynamic> devicesMap =
-              snapshot.data!.snapshot.value as Map<dynamic, dynamic>;
-
-          List<Widget> deviceCards = [];
+          int totalSensors = 0;
+          int criticalCount = 0;
+          int warningCount = 0;
+          final deviceCards = <Widget>[];
           devicesMap.forEach((key, value) {
-            deviceCards.add(
-              DeviceCard(
-                deviceId: key,
-                deviceData: Map<String, dynamic>.from(value),
-              ),
-            );
+            final device = PlantDevice.fromMap('$key', value as Map);
+            totalSensors += device.totalSensors;
+            criticalCount += device.criticalCount;
+            warningCount += device.warningCount;
+            deviceCards.add(DeviceCard(device: device));
           });
 
+          String summaryText;
+          Color summaryColor;
+          if (criticalCount > 0) {
+            summaryText =
+                '$criticalCount need${criticalCount == 1 ? 's' : ''} water'
+                '${warningCount > 0 ? ' · $warningCount getting dry' : ''}';
+            summaryColor = AppColors.dry;
+          } else if (warningCount > 0) {
+            summaryText =
+                '$warningCount getting dry — water soon';
+            summaryColor = AppColors.warning;
+          } else {
+            summaryText = 'All looking healthy';
+            summaryColor = AppColors.good;
+          }
+
           return ListView(
-            padding: const EdgeInsets.all(16),
-            children: deviceCards,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 8, 4, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '$totalSensors sensor${totalSensors == 1 ? '' : 's'}'
+                      ' · ${deviceCards.length} device${deviceCards.length == 1 ? '' : 's'}',
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.forest,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      summaryText,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: summaryColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              ...deviceCards,
+            ],
           );
         },
       ),
@@ -666,149 +807,567 @@ class HomeScreen extends StatelessWidget {
           );
         },
         icon: const Icon(Icons.add),
-        label: const Text('Add Sensor'),
+        label: const Text('Add Plant'),
       ),
     );
   }
 }
 
 // =============================================================================
-// DEVICE CARD - Shows device info
+// DEVICE CARD - One card per ESP32, lists all its sensor slots
 // =============================================================================
 
 class DeviceCard extends StatelessWidget {
-  final String deviceId;
-  final Map<String, dynamic> deviceData;
+  final PlantDevice device;
 
-  const DeviceCard({
-    super.key,
-    required this.deviceId,
-    required this.deviceData,
-  });
+  const DeviceCard({super.key, required this.device});
 
   @override
   Widget build(BuildContext context) {
-    // Check if plant info exists - safely convert from Firebase format
-    final plantInfoRaw = deviceData['plantInfo'];
-    final plantInfo = plantInfoRaw != null 
-        ? Map<String, dynamic>.from(plantInfoRaw as Map) 
-        : null;
-    final hasPlantInfo = plantInfo != null && plantInfo['identified'] == true;
-    
-    // Use common name if available, otherwise use device name
-    String name = hasPlantInfo 
-        ? (plantInfo['commonName'] ?? deviceData['deviceName'] ?? 'Unknown Plant')
-        : (deviceData['deviceName'] ?? 'Unknown Plant');
-    
-    int moisture = deviceData['moisture'] ?? 0;
-    int timestamp = deviceData['timestamp'] ?? 0;
-    String status = deviceData['status'] ?? 'unknown';
-    
-    // Check if device is offline
-    // Priority 1: Check status field (if ESP32 sends it)
-    // Priority 2: Fallback to timestamp check (5 minutes = 300,000 ms)
-    bool isOffline;
-    if (status == 'offline') {
-      isOffline = true;
-    } else if (status == 'online') {
-      isOffline = false;
-    } else {
-      // Fallback: check timestamp if status not available
-      final currentTime = DateTime.now().millisecondsSinceEpoch;
-      final lastUpdateTime = timestamp;
-      isOffline = (currentTime - lastUpdateTime) > 300000;
-    }
+    final slots = device.allSlots;
+    final isOffline = device.isOffline;
 
-    // Get moisture thresholds from plantInfo, or use defaults if not identified
-    final maxThreshold = plantInfo?['maxMoistureThreshold'] as int? ?? 70;
-    final minThreshold = plantInfo?['minMoistureThreshold'] as int? ?? 30;
-
-    // Moisture status
-    Color moistureColor;
-    String moistureStatus;
-    IconData moistureIcon;
-
-    if (isOffline) {
-      moistureColor = Colors.grey;
-      moistureStatus = 'Offline';
-      moistureIcon = Icons.cloud_off;
-    } else if (moisture > maxThreshold) {
-      moistureColor = Colors.blue;
-      moistureStatus = 'Wet';
-      moistureIcon = Icons.water_drop;
-    } else if (moisture > minThreshold) {
-      moistureColor = Colors.green;
-      moistureStatus = 'Good';
-      moistureIcon = Icons.check_circle;
-    } else {
-      moistureColor = Colors.red;
-      moistureStatus = 'Needs Water!';
-      moistureIcon = Icons.warning;
-    }
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 16),
-      elevation: 2,
-      color: isOffline ? Colors.grey[100] : null,
-      child: Opacity(
-        opacity: isOffline ? 0.6 : 1.0,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
         child: InkWell(
-        onTap: () {
-          Navigator.push(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (context) => DeviceDetailScreen(
-                deviceId: deviceId,
-                deviceName: name,
+              builder: (_) => DeviceDetailScreen(device: device),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Device header row
+                Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: isOffline
+                            ? Colors.grey[100]
+                            : AppColors.lightSage.withValues(alpha: 0.5),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.developer_board,
+                        size: 18,
+                        color: isOffline ? AppColors.muted : AppColors.forest,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        device.deviceId,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.muted,
+                        ),
+                      ),
+                    ),
+                    if (isOffline)
+                      _StatusBadge(label: 'Offline', color: AppColors.muted)
+                    else ...[
+                      if (device.criticalCount > 0)
+                        _StatusBadge(
+                          label: '${device.criticalCount} critical',
+                          color: AppColors.dry,
+                        ),
+                      if (device.warningCount > 0) ...[
+                        if (device.criticalCount > 0) const SizedBox(width: 4),
+                        _StatusBadge(
+                          label: '${device.warningCount} low',
+                          color: AppColors.warning,
+                        ),
+                      ],
+                    ],
+                    const SizedBox(width: 4),
+                    Icon(Icons.chevron_right,
+                        color: Colors.grey[300], size: 20),
+                  ],
+                ),
+
+                const SizedBox(height: 12),
+                Divider(height: 1, color: Colors.grey[100]),
+                const SizedBox(height: 8),
+                ...slots.map((s) => _SensorRow(
+                      sensor: s,
+                      isOffline: isOffline,
+                    )),
+                const SizedBox(height: 8),
+                Divider(height: 1, color: Colors.grey[100]),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Icon(Icons.schedule, size: 12, color: Colors.grey[400]),
+                    const SizedBox(width: 4),
+                    Text(
+                      isOffline
+                          ? 'Offline'
+                          : 'Updated ${device.lastSeenText}',
+                      style: TextStyle(
+                          fontSize: 11, color: Colors.grey[400]),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SensorRow extends StatelessWidget {
+  final SensorSlot sensor;
+  final bool isOffline;
+
+  const _SensorRow({required this.sensor, required this.isOffline});
+
+  @override
+  Widget build(BuildContext context) {
+    // Empty slot — port wired but ESP hasn't reported yet
+    if (!sensor.hasReading) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.grey[200]!, width: 2),
+              ),
+              child: Icon(Icons.add, size: 18, color: Colors.grey[350]),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    sensor.portLabel,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.darkText,
+                    ),
+                  ),
+                  Text(
+                    'No plant assigned',
+                    style: TextStyle(fontSize: 11, color: Colors.grey[400]),
+                  ),
+                ],
               ),
             ),
-          );
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Offline banner (if offline)
-              if (isOffline)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.grey[300],
-                    borderRadius: BorderRadius.circular(12),
+            _StatusBadge(label: 'Empty', color: Colors.grey[400]!),
+          ],
+        ),
+      );
+    }
+
+    final color = isOffline ? AppColors.muted : sensor.moistureColor;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 48,
+            height: 48,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                CustomPaint(
+                  painter: MoistureRingPainter(
+                    value: isOffline
+                        ? 0.0
+                        : (sensor.moisture / 100).clamp(0.0, 1.0),
+                    color: color,
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.cloud_off, size: 14, color: Colors.grey[700]),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Device Offline',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey[700],
-                          fontWeight: FontWeight.w500,
-                        ),
+                  size: const Size(48, 48),
+                ),
+                Text(
+                  isOffline ? '—' : '${sensor.moisture}%',
+                  style: TextStyle(
+                      fontSize: 10, fontWeight: FontWeight.w700, color: color),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  sensor.displayName,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.darkText,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (sensor.plantInfo?.species != null)
+                  Text(
+                    sensor.plantInfo!.species,
+                    style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.muted,
+                        fontStyle: FontStyle.italic),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  )
+                else
+                  Text(
+                    sensor.portLabel,
+                    style:
+                        TextStyle(fontSize: 11, color: Colors.grey[400]),
+                  ),
+              ],
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _StatusBadge(
+                label: isOffline ? 'Offline' : sensor.moistureLabel,
+                color: color,
+              ),
+              if (!isOffline && sensor.temperature > 0) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '${sensor.temperature}°C',
+                  style: const TextStyle(
+                      fontSize: 10, color: AppColors.muted),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusBadge extends StatelessWidget {
+  final String label;
+  final Color color;
+  const _StatusBadge({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+            fontSize: 11, fontWeight: FontWeight.w600, color: color),
+      ),
+    );
+  }
+}
+
+// =============================================================================
+// DEVICE DETAIL SCREEN - Lists sensor slots for one ESP32
+// =============================================================================
+
+class DeviceDetailScreen extends StatelessWidget {
+  final PlantDevice device;
+
+  const DeviceDetailScreen({super.key, required this.device});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(device.deviceId),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Request sensor update',
+            onPressed: () async {
+              if (kMockMode) {
+                showDialog(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Wake Request Sent'),
+                    content: const Text(
+                      'Your plants will be checked within the next 15 minutes.\n\n'
+                      'If the device is resting, it will wake up on its next scheduled check.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('OK'),
                       ),
                     ],
                   ),
+                );
+                return;
+              }
+              try {
+                await FirebaseDatabase.instance
+                    .ref('devices/${device.deviceId}/wakeRequest')
+                    .set(true);
+                if (context.mounted) {
+                  showDialog(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('Wake Request Sent'),
+                      content: const Text(
+                        'Your plants will be checked within the next 15 minutes.\n\n'
+                        'If the device is resting, it will wake up on its next scheduled check.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('OK'),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+                  );
+                }
+              }
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline),
+            tooltip: 'Delete Device',
+            onPressed: () => _showDeleteConfirmation(context),
+          ),
+        ],
+      ),
+      body: StreamBuilder<Map<String, dynamic>?>(
+        stream: PlantDataService.deviceStream(device.deviceId),
+        initialData: kMockMode ? MockData.device(device.deviceId) : null,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (!snapshot.hasData || snapshot.data == null) {
+            return const Center(child: Text('Device not found'));
+          }
+
+          final liveDevice =
+              PlantDevice.fromMap(device.deviceId, snapshot.data!);
+          final slots = liveDevice.allSlots;
+
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+            children: [
+              _DeviceStatusHeader(device: liveDevice),
+              const SizedBox(height: 16),
+              ...slots.map((s) => _SensorDetailCard(
+                    deviceId: liveDevice.deviceId,
+                    sensor: s,
+                    isOffline: liveDevice.isOffline,
+                    deviceLastSeen: liveDevice.lastSeen,
+                  )),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _showDeleteConfirmation(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Device'),
+        content: Text('Delete "${device.deviceId}" and all its sensor data?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              if (kMockMode) {
+                MockData.remove(device.deviceId);
+                if (context.mounted) Navigator.of(context).pop();
+                return;
+              }
+              try {
+                await FirebaseDatabase.instance
+                    .ref('devices/${device.deviceId}')
+                    .remove();
+                if (context.mounted) Navigator.of(context).pop();
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                        content: Text('Error: $e'),
+                        backgroundColor: Colors.red),
+                  );
+                }
+              }
+            },
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DeviceStatusHeader extends StatelessWidget {
+  final PlantDevice device;
+  const _DeviceStatusHeader({required this.device});
+
+  @override
+  Widget build(BuildContext context) {
+    final lastSeenDiff = DateTime.now()
+        .difference(DateTime.fromMillisecondsSinceEpoch(device.lastSeen));
+    String lastSeenText;
+    if (device.lastSeen == 0) {
+      lastSeenText = 'Never';
+    } else if (lastSeenDiff.inMinutes < 1) {
+      lastSeenText = 'Just now';
+    } else if (lastSeenDiff.inHours < 1) {
+      lastSeenText = '${lastSeenDiff.inMinutes}m ago';
+    } else if (lastSeenDiff.inDays < 1) {
+      lastSeenText = '${lastSeenDiff.inHours}h ago';
+    } else {
+      lastSeenText = '${lastSeenDiff.inDays}d ago';
+    }
+
+    final statusColor = device.isOffline ? AppColors.muted : AppColors.good;
+    final statusLabel = device.isOffline ? 'Offline' : 'Online · sleeping';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: device.isOffline ? Colors.grey[400] : AppColors.good,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  statusLabel,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: statusColor,
+                  ),
                 ),
-              // Header
-              Row(
+                Text(
+                  'Last updated: $lastSeenText',
+                  style: const TextStyle(fontSize: 12, color: AppColors.muted),
+                ),
+              ],
+            ),
+          ),
+          // IP shown only when online
+          if (!device.isOffline && device.ipAddress != null)
+            Text(
+              device.ipAddress!,
+              style: const TextStyle(fontSize: 11, color: AppColors.muted),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SensorDetailCard extends StatelessWidget {
+  final String deviceId;
+  final SensorSlot sensor;
+  final bool isOffline;
+  final int deviceLastSeen;
+
+  const _SensorDetailCard({
+    required this.deviceId,
+    required this.sensor,
+    required this.isOffline,
+    required this.deviceLastSeen,
+  });
+
+  void _navigateToDetail(BuildContext context) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SensorDetailScreen(
+          deviceId: deviceId,
+          sensorId: sensor.sensorId,
+          sensorName: sensor.hasReading ? sensor.displayName : sensor.portLabel,
+          deviceLastSeen: deviceLastSeen,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Empty slot — ESP hasn't reported for this port yet
+    if (!sensor.hasReading) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => _navigateToDetail(context),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
                 children: [
                   Container(
-                    width: 50,
-                    height: 50,
+                    width: 56,
+                    height: 56,
                     decoration: BoxDecoration(
-                      color: Colors.green[100],
-                      borderRadius: BorderRadius.circular(25),
+                      shape: BoxShape.circle,
+                      border:
+                          Border.all(color: Colors.grey[200]!, width: 2),
+                      color: Colors.grey[50],
                     ),
-                    child: const Icon(
-                      Icons.grass,
-                      color: Colors.green,
-                      size: 28,
-                    ),
+                    child: Icon(Icons.add, size: 22, color: Colors.grey[350]),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -816,125 +1375,163 @@ class DeviceCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          name,
+                          sensor.portLabel,
                           style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.darkText,
                           ),
                         ),
-                        if (hasPlantInfo && plantInfo['species'] != null)
-                          Text(
-                            plantInfo['species'],
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.grey[600],
-                              fontStyle: FontStyle.italic,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Icon(moistureIcon, color: moistureColor, size: 32),
-                ],
-              ),
-
-              const Divider(height: 24),
-
-              // Moisture
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
+                        const SizedBox(height: 2),
                         Text(
-                          'Moisture',
+                          'Plug in a sensor to get started',
                           style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey[600],
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '$moisture%',
-                          style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold,
-                            color: moistureColor,
-                          ),
-                        ),
-                        Text(
-                          moistureStatus,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: moistureColor,
-                          ),
+                              fontSize: 12, color: Colors.grey[400]),
                         ),
                       ],
                     ),
                   ),
+                  Text(
+                    'Set up',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.good,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(Icons.chevron_right,
+                      color: Colors.grey[300], size: 18),
                 ],
               ),
+            ),
+          ),
+        ),
+      );
+    }
 
-              const Divider(height: 24),
-
-              // Add/Edit Plant Info Button
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => PlantIdentificationScreen(
-                          deviceId: deviceId,
-                          currentDeviceName: name,
+    final color = isOffline ? AppColors.muted : sensor.moistureColor;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => _navigateToDetail(context),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 56,
+                  height: 56,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      CustomPaint(
+                        painter: MoistureRingPainter(
+                          value: isOffline
+                              ? 0.0
+                              : (sensor.moisture / 100).clamp(0.0, 1.0),
+                          color: color,
                         ),
+                        size: const Size(56, 56),
                       ),
-                    );
-                  },
-                  icon: const Icon(Icons.edit, size: 16),
-                  label: Text(
-                    hasPlantInfo ? 'Edit Plant Info' : 'Add Plant Info',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.green,
-                    side: const BorderSide(color: Colors.green),
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+                      Text(
+                        isOffline ? '—' : '${sensor.moisture}%',
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: color),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-            ],
-          ), // Close Column
-        ), // Close Padding
-      ), // Close InkWell
-      ), // Close Opacity
-    ); // Close Card
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(sensor.displayName,
+                          style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.darkText)),
+                      Text(
+                        sensor.portLabel,
+                        style: const TextStyle(
+                            fontSize: 11, color: AppColors.muted),
+                      ),
+                      if (sensor.plantInfo?.species != null)
+                        Text(sensor.plantInfo!.species,
+                            style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.muted,
+                                fontStyle: FontStyle.italic)),
+                      const SizedBox(height: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          isOffline ? 'Offline' : sensor.moistureLabel,
+                          style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: color),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text('${sensor.temperature}°C',
+                        style: const TextStyle(
+                            fontSize: 12, color: AppColors.muted)),
+                    const SizedBox(height: 4),
+                    Icon(Icons.chevron_right,
+                        color: Colors.grey[300], size: 18),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
 // =============================================================================
-// DEVICE DETAIL SCREEN - Shows detailed info and history
+// SENSOR DETAIL SCREEN - Full detail view for one sensor/plant
 // =============================================================================
 
-class DeviceDetailScreen extends StatefulWidget {
+class SensorDetailScreen extends StatefulWidget {
   final String deviceId;
-  final String deviceName;
+  final String sensorId;
+  final String sensorName;
+  final int deviceLastSeen;
 
-  const DeviceDetailScreen({
+  const SensorDetailScreen({
     super.key,
     required this.deviceId,
-    required this.deviceName,
+    required this.sensorId,
+    required this.sensorName,
+    this.deviceLastSeen = 0,
   });
 
   @override
-  State<DeviceDetailScreen> createState() => _DeviceDetailScreenState();
+  State<SensorDetailScreen> createState() => _SensorDetailScreenState();
 }
 
-class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
-  late StreamSubscription<DatabaseEvent> _wateringSubscription;
+class _SensorDetailScreenState extends State<SensorDetailScreen> {
+  StreamSubscription<DatabaseEvent>? _wateringSubscription;
   bool _isWatering = false;
   
   @override
@@ -944,120 +1541,72 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
   }
   
   void _setupWateringListener() {
+    if (kMockMode) return;
     try {
-      debugPrint('Setting up watering listener for device: ${widget.deviceId}');
-      
-      // Listen to the entire device and extract watering field
       _wateringSubscription = FirebaseDatabase.instance
-          .ref('devices/${widget.deviceId}')
+          .ref('devices/${widget.deviceId}/sensors/${widget.sensorId}/watering')
           .onValue
           .listen(
             (DatabaseEvent event) {
               if (!mounted) return;
-              
-              // Extract the watering value from the device data
               bool isWateringNow = false;
-              final snapshot = event.snapshot;
-              
-              if (snapshot.value != null) {
-                try {
-                  if (snapshot.value is Map) {
-                    final deviceData = Map<String, dynamic>.from(snapshot.value as Map);
-                    
-                    // Try to get watering directly
-                    var wateringValue = deviceData['watering'];
-                    
-                    // If watering is a map like {watering: true}, extract it
-                    if (wateringValue is Map) {
-                      final wateringMap = Map<String, dynamic>.from(wateringValue);
-                      wateringValue = wateringMap['watering'];
-                    }
-                    
-                    if (wateringValue is bool) {
-                      isWateringNow = wateringValue;
-                    } else if (wateringValue is int) {
-                      isWateringNow = wateringValue == 1;
-                    } else if (wateringValue == null) {
-                      isWateringNow = false;
-                    } else {
-                      debugPrint('Unexpected watering value type: ${wateringValue.runtimeType}, value: $wateringValue');
-                      isWateringNow = false;
-                    }
-                  }
-                } catch (e) {
-                  debugPrint('Error parsing watering data: $e');
-                  isWateringNow = false;
-                }
-              }
-              
-              debugPrint('Listener: Watering status changed: isWateringNow=$isWateringNow, _isWatering=$_isWatering');
-              
-              // Only show dialog if currently not watering AND watering just started
+              final v = event.snapshot.value;
+              if (v is bool) isWateringNow = v;
+              if (v is int) isWateringNow = v == 1;
+
               if (isWateringNow && !_isWatering) {
-                debugPrint('Listener: Watering STARTED! Showing dialog...');
                 _isWatering = true;
-                
-                // Update lastWatered timestamp when watering starts
                 _updateLastWateredTimestamp();
-                
                 _showWateringDialog();
-              } 
-              // Only close dialog if was watering AND watering just stopped
-              else if (!isWateringNow && _isWatering) {
-                debugPrint('Watering stopped! Closing dialog...');
+              } else if (!isWateringNow && _isWatering) {
                 _isWatering = false;
-                // Try to pop only if a dialog is actually shown
                 if (mounted) {
-                  try {
-                    Navigator.of(context).pop();
-                  } catch (e) {
-                    debugPrint('Error closing watering dialog: $e');
-                  }
+                  try { Navigator.of(context).pop(); } catch (_) {}
                 }
               }
             },
             onError: (error) {
-              debugPrint('Error listening to watering status: $error');
+              debugPrint('Watering listener error: $error');
             },
           );
     } catch (e) {
       debugPrint('Error setting up watering listener: $e');
     }
   }
-  
+
   void _updateLastWateredTimestamp() async {
+    if (kMockMode) {
+      MockData.updateSensor(widget.deviceId, widget.sensorId, 'lastWatered',
+          DateTime.now().millisecondsSinceEpoch);
+      return;
+    }
     try {
       await FirebaseDatabase.instance
-          .ref('devices/${widget.deviceId}/lastWatered')
+          .ref('devices/${widget.deviceId}/sensors/${widget.sensorId}/lastWatered')
           .set(DateTime.now().millisecondsSinceEpoch);
-      debugPrint('Updated lastWatered timestamp');
     } catch (e) {
-      debugPrint('Error updating lastWatered timestamp: $e');
+      debugPrint('Error updating lastWatered: $e');
     }
   }
-  
+
   void _showWateringDialog() {
     if (!mounted) return;
-    
-    debugPrint('Showing watering dialog for: ${widget.deviceName}');
+    debugPrint('Showing watering dialog for: ${widget.sensorName}');
     
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (context) => WateringProgressDialog(
-        plantName: widget.deviceName,
+        plantName: widget.sensorName,
       ),
     ).then((_) {
-      debugPrint('Watering dialog closed');
-      if (mounted) {
-        _isWatering = false;
-      }
+      if (mounted) _isWatering = false;
     });
   }
-  
+
   @override
   void dispose() {
-    _wateringSubscription.cancel();
+    _wateringSubscription?.cancel();
     super.dispose();
   }
 
@@ -1065,18 +1614,14 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.deviceName),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.delete_outline),
-            tooltip: 'Delete Device',
-            onPressed: () => _showDeleteConfirmation(context, widget.deviceId, widget.deviceName),
-          ),
-        ],
+        title: Text(widget.sensorName),
       ),
-      body: StreamBuilder(
-        stream: FirebaseDatabase.instance.ref('devices/${widget.deviceId}').onValue,
-        builder: (context, AsyncSnapshot<DatabaseEvent> snapshot) {
+      body: StreamBuilder<Map<String, dynamic>?>(
+        stream: PlantDataService.sensorStream(widget.deviceId, widget.sensorId),
+        initialData: kMockMode
+            ? MockData.sensor(widget.deviceId, widget.sensorId)
+            : null,
+        builder: (context, AsyncSnapshot<Map<String, dynamic>?> snapshot) {
           // Handle connection state
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(
@@ -1090,7 +1635,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               ),
             );
           }
-          
+
           // Handle errors
           if (snapshot.hasError) {
             return Center(
@@ -1109,17 +1654,69 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
               ),
             );
           }
-          
-          if (!snapshot.hasData || snapshot.data!.snapshot.value == null) {
-            return Center(
+
+          if (!snapshot.hasData || snapshot.data == null) {
+            final portNum =
+                (int.tryParse(widget.sensorId.replaceFirst('s', '')) ?? 0) +
+                    1;
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 40, 24, 40),
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.info_outline, size: 80, color: Colors.blue),
-                  const SizedBox(height: 16),
-                  const Text('Device data not found'),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
+                  Container(
+                    width: 96,
+                    height: 96,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.grey[200]!, width: 3),
+                      color: Colors.grey[50],
+                    ),
+                    child: Icon(Icons.sensors_off,
+                        size: 42, color: Colors.grey[350]),
+                  ),
+                  const SizedBox(height: 24),
+                  Text(
+                    'Port $portNum — No readings yet',
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.darkText,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'The sensor on this port hasn\'t reported yet.\n'
+                    'The device checks in automatically (up to 30 min).\n\n'
+                    'You can identify the plant now — the ESP will pick up\n'
+                    'the thresholds on its next wake.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.grey[500],
+                        height: 1.5),
+                  ),
+                  const SizedBox(height: 32),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: OutlinedButton.icon(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => PlantIdentificationScreen(
+                            deviceId: widget.deviceId,
+                            sensorId: widget.sensorId,
+                            currentDeviceName: 'Port $portNum',
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.camera_alt_outlined),
+                      label: const Text('Identify Plant'),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextButton(
                     onPressed: () => Navigator.pop(context),
                     child: const Text('Go Back'),
                   ),
@@ -1128,378 +1725,574 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
             );
           }
 
-          Map<String, dynamic> data =
-              Map<String, dynamic>.from(snapshot.data!.snapshot.value as Map);
+          final sensor =
+              SensorSlot.fromMap(widget.sensorId, snapshot.data!);
 
-          int moisture = data['moisture'] ?? 0;
-          int temperature = data['temperature'] ?? 0;
-          
-          // Get last watered timestamp
-          dynamic lastWateredRaw = data['lastWatered'];
+          final moisture = sensor.moisture;
+          final temperature = sensor.temperature;
+          final plantInfo = sensor.plantInfo;
+          final hasPlantInfo = plantInfo?.identified ?? false;
+          final moistureColor = sensor.moistureColor;
+          final moistureLabel = sensor.moistureLabel;
+
           String lastWateredText = 'Never';
-          if (lastWateredRaw != null) {
-            try {
-              int timestamp = 0;
-              if (lastWateredRaw is int) {
-                timestamp = lastWateredRaw;
-              } else if (lastWateredRaw is String) {
-                timestamp = int.parse(lastWateredRaw);
-              }
-              
-              if (timestamp > 0) {
-                final dateTime = DateTime.fromMillisecondsSinceEpoch(timestamp);
-                final now = DateTime.now();
-                final difference = now.difference(dateTime);
-                
-                if (difference.inMinutes < 1) {
-                  lastWateredText = 'Just now';
-                } else if (difference.inHours < 1) {
-                  lastWateredText = '${difference.inMinutes}m ago';
-                } else if (difference.inDays < 1) {
-                  lastWateredText = '${difference.inHours}h ago';
-                } else if (difference.inDays < 7) {
-                  lastWateredText = '${difference.inDays}d ago';
-                } else {
-                  lastWateredText = '${dateTime.month}/${dateTime.day} ${dateTime.hour}:${dateTime.minute.toString().padLeft(2, '0')}';
-                }
-              }
-            } catch (e) {
-              debugPrint('Error parsing lastWatered timestamp: $e');
+          if (sensor.lastWatered != null && sensor.lastWatered! > 0) {
+            final diff = DateTime.now().difference(
+                DateTime.fromMillisecondsSinceEpoch(sensor.lastWatered!));
+            if (diff.inMinutes < 1) {
+              lastWateredText = 'Just now';
+            } else if (diff.inHours < 1) {
+              lastWateredText = '${diff.inMinutes}m ago';
+            } else if (diff.inDays < 1) {
+              lastWateredText = '${diff.inHours}h ago';
+            } else if (diff.inDays < 7) {
+              lastWateredText = '${diff.inDays}d ago';
+            } else {
+              final dt = DateTime.fromMillisecondsSinceEpoch(sensor.lastWatered!);
+              lastWateredText = '${dt.month}/${dt.day}';
             }
           }
-          
-          // Check for plant info
-          final plantInfoRaw = data['plantInfo'];
-          final plantInfo = plantInfoRaw != null 
-              ? Map<String, dynamic>.from(plantInfoRaw as Map) 
-              : null;
-          final hasPlantInfo = plantInfo != null && plantInfo['identified'] == true;
+
+          // Build "last updated" text from device lastSeen
+          String lastUpdatedText = 'Unknown';
+          if (widget.deviceLastSeen > 0) {
+            final diff = DateTime.now().difference(
+                DateTime.fromMillisecondsSinceEpoch(widget.deviceLastSeen));
+            if (diff.inMinutes < 1) {
+              lastUpdatedText = 'Just now';
+            } else if (diff.inHours < 1) {
+              lastUpdatedText = '${diff.inMinutes}m ago';
+            } else {
+              lastUpdatedText = '${diff.inHours}h ago';
+            }
+          }
 
           return SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Current Status Card
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
+                // Warning banner
+                if (sensor.moistureState == MoistureState.warning) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.warning.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                          color: AppColors.warning.withValues(alpha: 0.3)),
+                    ),
+                    child: Row(
                       children: [
-                        const Text(
-                          'Current Moisture',
-                          style: TextStyle(fontSize: 16, color: Colors.grey),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '$moisture%',
-                          style: const TextStyle(
-                            fontSize: 64,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.green,
+                        const Icon(Icons.water_drop_outlined,
+                            size: 16, color: AppColors.warning),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Getting dry — will need water soon',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: AppColors.warning,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        LinearProgressIndicator(
-                          value: moisture / 100,
-                          minHeight: 10,
-                          backgroundColor: Colors.grey[200],
-                          valueColor:
-                              const AlwaysStoppedAnimation<Color>(Colors.green),
                         ),
                       ],
                     ),
                   ),
-                ),
-
-                const SizedBox(height: 16),
-
-                // Last Watered Card
-                Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.water_drop, color: Colors.blue),
-                    title: const Text('Last Watered'),
-                    trailing: Text(
-                      lastWateredText,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.blue,
-                      ),
-                    ),
-                  ),
-                ),
-
-                const SizedBox(height: 16),
-
-                // Temperature
-                Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.thermostat, color: Colors.orange),
-                    title: const Text('Temperature'),
-                    trailing: Text(
-                      '$temperature°C',
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-
-                const SizedBox(height: 8),
-
-                // Plant Care Information (if available)
-                if (hasPlantInfo) ...[
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text(
-                                'Plant Care',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              TextButton.icon(
-                                onPressed: () {
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (context) => PlantIdentificationScreen(
-                                        deviceId: widget.deviceId,
-                                        currentDeviceName: widget.deviceName,
-                                      ),
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(Icons.edit, size: 16),
-                                label: const Text('Edit'),
-                                style: TextButton.styleFrom(
-                                  foregroundColor: Colors.green,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const Divider(),
-                          if (plantInfo['commonName'] != null)
-                            _buildInfoRow('Common Name', plantInfo['commonName'] ?? 'Unknown'),
-                          if (plantInfo['species'] != null)
-                            _buildInfoRow('Species', plantInfo['species'] ?? 'Unknown'),
-                          if (plantInfo['watering'] != null) ...[
-                            const SizedBox(height: 8),
-                            const Text(
-                              'Watering',
-                              style: TextStyle(fontWeight: FontWeight.w500),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              plantInfo['watering'] ?? '',
-                              style: TextStyle(color: Colors.grey[700], fontSize: 14),
-                            ),
-                          ],
-                          if (plantInfo['light'] != null) ...[
-                            const SizedBox(height: 12),
-                            const Text(
-                              'Light Requirements',
-                              style: TextStyle(fontWeight: FontWeight.w500),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              plantInfo['light'] ?? '',
-                              style: TextStyle(color: Colors.grey[700], fontSize: 14),
-                            ),
-                          ],
-                          if (plantInfo['soil'] != null) ...[
-                            const SizedBox(height: 12),
-                            const Text(
-                              'Soil Type',
-                              style: TextStyle(fontWeight: FontWeight.w500),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              plantInfo['soil'] ?? '',
-                              style: TextStyle(color: Colors.grey[700], fontSize: 14),
-                            ),
-                          ],
-                          if (plantInfo['minMoistureThreshold'] != null && plantInfo['maxMoistureThreshold'] != null) ...[
-                            const SizedBox(height: 12),
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: Colors.blue[50],
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: Colors.blue[200]!),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.water_drop, size: 20, color: Colors.blue),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'Optimal Moisture Range',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                        Text(
-                                          '${plantInfo['minMoistureThreshold']}% - ${plantInfo['maxMoistureThreshold']}%',
-                                          style: const TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.bold,
-                                            color: Colors.blue,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 12),
                 ],
 
-                const SizedBox(height: 16),
+                // Last updated row
+                if (widget.deviceLastSeen > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Row(
+                      children: [
+                        Icon(Icons.schedule, size: 13, color: Colors.grey[400]),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Data from $lastUpdatedText · device sleeping',
+                          style: TextStyle(
+                              fontSize: 12, color: Colors.grey[400]),
+                        ),
+                      ],
+                    ),
+                  ),
 
-                // Auto-Watering Control (if plant info exists)
-                if (hasPlantInfo)
-                  Card(
-                    color: Colors.blue[50],
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Column(
+                // Hero moisture arc card
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                      vertical: 28, horizontal: 24),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.05),
+                        blurRadius: 20,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        width: 180,
+                        height: 180,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            CustomPaint(
+                              painter: MoistureArcPainter(
+                                value:
+                                    (moisture / 100).clamp(0.0, 1.0),
+                                color: moistureColor,
+                              ),
+                              size: const Size(180, 180),
+                            ),
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '$moisture%',
+                                  style: TextStyle(
+                                    fontSize: 44,
+                                    fontWeight: FontWeight.w800,
+                                    color: moistureColor,
+                                  ),
+                                ),
+                                const Text(
+                                  'Moisture',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: AppColors.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 5),
+                        decoration: BoxDecoration(
+                          color:
+                              moistureColor.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          moistureLabel,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: moistureColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 12),
+
+                // Stats row
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildStatTile(
+                        icon: Icons.thermostat_outlined,
+                        label: 'Temperature',
+                        value: '$temperature°C',
+                        iconColor: Colors.orange[400]!,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _buildStatTile(
+                        icon: Icons.water_drop_outlined,
+                        label: 'Last Watered',
+                        value: lastWateredText,
+                        iconColor: Colors.blue[400]!,
+                      ),
+                    ),
+                  ],
+                ),
+
+                // Plant Care section
+                if (hasPlantInfo) ...[
+                  const SizedBox(height: 24),
+                  const Text(
+                    'Plant Care',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.forest,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.04),
+                          blurRadius: 12,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Automatic Watering',
-                                    style: TextStyle(
+                                    plantInfo!.commonName,
+                                    style: const TextStyle(
                                       fontSize: 16,
-                                      fontWeight: FontWeight.bold,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.darkText,
                                     ),
                                   ),
-                                  SizedBox(height: 4),
-                                  Text(
-                                    'ESP32 waters automatically when needed',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Colors.grey,
+                                  if (plantInfo.species.isNotEmpty)
+                                    Text(
+                                      plantInfo.species,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AppColors.muted,
+                                        fontStyle: FontStyle.italic,
+                                      ),
                                     ),
-                                  ),
                                 ],
                               ),
-                              Switch(
-                                value: plantInfo['autoWateringEnabled'] as bool? ?? false,
-                                onChanged: (value) async {
-                                  try {
-                                    await FirebaseDatabase.instance
-                                        .ref('devices/${widget.deviceId}/plantInfo/autoWateringEnabled')
-                                        .set(value);
-                                    
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            value ? 'Auto-watering enabled' : 'Auto-watering disabled',
-                                          ),
-                                          backgroundColor: value ? Colors.green : Colors.orange,
-                                          duration: const Duration(seconds: 2),
-                                        ),
-                                      );
-                                    }
-                                  } catch (e) {
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text('Error updating setting: $e'),
-                                          backgroundColor: Colors.red,
-                                        ),
-                                      );
-                                    }
-                                  }
-                                },
+                            ),
+                            TextButton.icon(
+                              onPressed: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) =>
+                                      PlantIdentificationScreen(
+                                    deviceId: widget.deviceId,
+                                    sensorId: widget.sensorId,
+                                    currentDeviceName: widget.sensorName,
+                                  ),
+                                ),
+                              ),
+                              icon: const Icon(Icons.edit_outlined, size: 14),
+                              label: const Text('Edit'),
+                              style: TextButton.styleFrom(
+                                foregroundColor: AppColors.forest,
+                                textStyle: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: AppColors.lightSage.withValues(alpha: 0.25),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.water_drop_outlined,
+                                  size: 15, color: AppColors.good),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Optimal: ${plantInfo.minMoistureThreshold}% – ${plantInfo.maxMoistureThreshold}%',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: AppColors.forest,
+                                ),
                               ),
                             ],
                           ),
+                        ),
+                        if (plantInfo.watering.isNotEmpty) ...[
                           const SizedBox(height: 12),
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              'Tip: Turn off when first adding the plant to soil. Enable once the sensor is properly buried in the soil.',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey[700],
-                                fontStyle: FontStyle.italic,
-                              ),
-                            ),
-                          ),
+                          _buildCareRow(Icons.water_drop_outlined,
+                              'Watering', plantInfo.watering),
                         ],
-                      ),
+                        if (plantInfo.light.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          _buildCareRow(Icons.wb_sunny_outlined, 'Light',
+                              plantInfo.light),
+                        ],
+                        if (plantInfo.soil.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          _buildCareRow(
+                              Icons.grass_outlined, 'Soil', plantInfo.soil),
+                        ],
+                      ],
                     ),
                   ),
+                ],
 
-                const SizedBox(height: 24),
+                // Auto-watering
+                if (hasPlantInfo) ...[
+                  const SizedBox(height: 24),
+                  const Text(
+                    'Automation',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.forest,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.04),
+                          blurRadius: 12,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: AppColors.lightSage
+                                .withValues(alpha: 0.4),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(Icons.water_outlined,
+                              color: AppColors.good, size: 22),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Auto-watering',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.darkText,
+                                ),
+                              ),
+                              const Text(
+                                'Device waters automatically when moisture is low',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: plantInfo?.autoWateringEnabled ?? false,
+                          onChanged: (value) async {
+                            if (kMockMode) {
+                              MockData.updateNested(
+                                  widget.deviceId,
+                                  ['sensors', widget.sensorId, 'plantInfo', 'autoWateringEnabled'],
+                                  value);
+                              return;
+                            }
+                            try {
+                              final plantInfoRef = FirebaseDatabase.instance
+                                  .ref('devices/${widget.deviceId}/sensors/${widget.sensorId}/plantInfo');
+                              await plantInfoRef.update({
+                                'autoWateringEnabled': value,
+                                'thresholdsVersion': DateTime.now().millisecondsSinceEpoch,
+                              });
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context)
+                                    .showSnackBar(SnackBar(
+                                  content: Text(value
+                                      ? 'Auto-watering enabled'
+                                      : 'Auto-watering disabled'),
+                                  backgroundColor: value
+                                      ? Colors.green
+                                      : Colors.orange,
+                                  duration:
+                                      const Duration(seconds: 2),
+                                ));
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context)
+                                    .showSnackBar(SnackBar(
+                                  content: Text('Error: $e'),
+                                  backgroundColor: Colors.red,
+                                ));
+                              }
+                            }
+                          },
+                          activeThumbColor: AppColors.good,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
 
-                // Action Button - Only show when auto-watering is disabled
-                if (!hasPlantInfo || !(plantInfo['autoWateringEnabled'] as bool? ?? false))
+                const SizedBox(height: 28),
+
+                // Mark as watered button
+                if (!hasPlantInfo ||
+                    !(plantInfo?.autoWateringEnabled ?? false))
                   SizedBox(
                     width: double.infinity,
-                    height: 50,
+                    height: 52,
                     child: ElevatedButton.icon(
                       onPressed: () async {
-                        // Update lastWatered timestamp in Firebase
-                        try {
-                          await FirebaseDatabase.instance
-                              .ref('devices/${widget.deviceId}/lastWatered')
-                              .set(DateTime.now().millisecondsSinceEpoch);
-                        } catch (e) {
-                          debugPrint('Error updating lastWatered: $e');
+                        if (kMockMode) {
+                          MockData.updateSensor(
+                              widget.deviceId,
+                              widget.sensorId,
+                              'lastWatered',
+                              DateTime.now().millisecondsSinceEpoch);
+                        } else {
+                          try {
+                            await FirebaseDatabase.instance
+                                .ref('devices/${widget.deviceId}/sensors/${widget.sensorId}/lastWatered')
+                                .set(DateTime.now().millisecondsSinceEpoch);
+                          } catch (e) {
+                            debugPrint('Error updating lastWatered: $e');
+                          }
                         }
-                        
-                        // Show snackbar
+                        if (!context.mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                            content: Text('Watered!'),
+                            content: Text('Watered! 💧'),
                             duration: Duration(seconds: 1),
                           ),
                         );
-                        
-                        // Show confetti teardrops
                         _showTearDropConfetti(context);
                       },
-                      icon: const Icon(Icons.water_drop),
+                      icon: const Icon(Icons.water_drop_outlined),
                       label: const Text('Mark as Watered'),
                     ),
                   ),
+
+                if (!hasPlantInfo) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: OutlinedButton.icon(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => PlantIdentificationScreen(
+                            deviceId: widget.deviceId,
+                            sensorId: widget.sensorId,
+                            currentDeviceName: widget.sensorName,
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.camera_alt_outlined),
+                      label: const Text('Identify Plant'),
+                    ),
+                  ),
+                ],
               ],
             ),
           );
         },
       ),
+    );
+  }
+
+  Widget _buildStatTile({
+    required IconData icon,
+    required String label,
+    required String value,
+    required Color iconColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 20, color: iconColor),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              color: AppColors.darkText,
+            ),
+          ),
+          Text(
+            label,
+            style: const TextStyle(fontSize: 12, color: AppColors.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCareRow(IconData icon, String label, String text) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Icon(icon, size: 15, color: AppColors.muted),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.muted,
+                ),
+              ),
+              Text(
+                text,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: AppColors.darkText,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -1543,116 +2336,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
     }
   }
 
-  Widget _buildInfoRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              color: Colors.grey[600],
-              fontSize: 14,
-            ),
-          ),
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   // Delete confirmation dialog
-  void _showDeleteConfirmation(BuildContext context, String deviceId, String displayName) {
-    showDialog(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          title: const Text('Delete Device'),
-          content: Text(
-            'Are you sure you want to delete "$displayName"?\n\n'
-            'This will permanently remove all data for this device.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () async {
-                Navigator.of(dialogContext).pop(); // Close dialog
-                await _deleteDevice(context, deviceId);
-              },
-              style: TextButton.styleFrom(foregroundColor: Colors.red),
-              child: const Text('Delete'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  // Delete device from Firebase
-  Future<void> _deleteDevice(BuildContext context, String deviceId) async {
-    try {
-      // Show loading indicator
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Row(
-            children: [
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                ),
-              ),
-              SizedBox(width: 16),
-              Text('Deleting device...'),
-            ],
-          ),
-          duration: Duration(seconds: 2),
-        ),
-      );
-
-      // Delete from Firebase
-      await FirebaseDatabase.instance
-          .ref('devices/$deviceId')
-          .remove();
-
-      // Navigate back to home screen
-      if (context.mounted) {
-        Navigator.of(context).pop();
-        
-        // Show success message
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✓ Device deleted successfully'),
-            backgroundColor: Colors.green,
-            duration: Duration(seconds: 2),
-          ),
-        );
-      }
-    } catch (e) {
-      // Show error message
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error deleting device: $e'),
-            backgroundColor: Colors.red,
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      }
-    }
-  }
 }
 
 // =============================================================================
@@ -2181,70 +2865,48 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Your sensor has been configured!',
+              'Your device has been configured!',
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
             const SizedBox(height: 16),
             Text('Device: ${_deviceNameController.text}'),
             Text('Network: ${_ssidController.text}'),
             const SizedBox(height: 16),
-            const Text(
-              'Next: Add plant information',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: Colors.green,
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.green[50],
+                borderRadius: BorderRadius.circular(10),
               ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Take a photo or enter details manually to get personalized care tips.',
-              style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline, size: 18, color: Colors.green[700]),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'The device will appear on the home screen once it '
+                      'connects to WiFi (usually within a minute). '
+                      'Tap each sensor port there to identify your plants.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         actions: [
-          TextButton(
+          ElevatedButton(
             onPressed: () {
               Navigator.of(context).pop(); // Close dialog
               Navigator.of(context).pop(); // Back to scan screen
               Navigator.of(context).pop(); // Back to home screen
             },
-            child: const Text('Skip for Now'),
-          ),
-          ElevatedButton.icon(
-            onPressed: () {
-              Navigator.of(context).pop(); // Close dialog
-              Navigator.of(context).pop(); // Back to scan screen
-              Navigator.of(context).pop(); // Back to home screen
-              
-              // Extract device ID from BLE device name
-              // BLE name format: "PlantSensor_PS_5720" -> deviceId: "PS_5720"
-              String deviceId = widget.device.platformName;
-              if (deviceId.contains('_')) {
-                // Extract part after the last underscore (e.g., "PlantSensor_PS_5720" -> "PS_5720")
-                final parts = deviceId.split('_');
-                if (parts.length >= 2) {
-                  deviceId = '${parts[parts.length - 2]}_${parts[parts.length - 1]}';
-                }
-              }
-              
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => PlantIdentificationScreen(
-                    deviceId: deviceId,
-                    currentDeviceName: _deviceNameController.text,
-                  ),
-                ),
-              );
-            },
-            icon: const Icon(Icons.camera_alt),
-            label: const Text('Add Plant Info'),
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.green,
               foregroundColor: Colors.white,
             ),
+            child: const Text('Done'),
           ),
         ],
       ),

@@ -4,14 +4,19 @@ import 'package:image_picker/image_picker.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../services/gemini_services.dart';
 import '../models/plant_device.dart';
+import '../config.dart';
+import '../mock/mock_data.dart';
+import '../theme.dart';
 
 class PlantIdentificationScreen extends StatefulWidget {
   final String deviceId;
+  final String sensorId;
   final String currentDeviceName;
 
   const PlantIdentificationScreen({
     Key? key,
     required this.deviceId,
+    required this.sensorId,
     required this.currentDeviceName,
   }) : super(key: key);
 
@@ -140,6 +145,35 @@ class _PlantIdentificationScreenState
   Future<void> _saveToFirebase() async {
     if (!_formKey.currentState!.validate()) return;
 
+    if (kMockMode) {
+      MockData.updateNested(
+          widget.deviceId, ['sensors', widget.sensorId, 'plantInfo'], {
+        'identified': true,
+        'identificationMethod':
+            _identifiedPlant != null ? 'gemini_api' : 'manual',
+        'commonName': _commonNameController.text.trim(),
+        'species': _speciesController.text.trim(),
+        'watering': _wateringController.text.trim(),
+        'light': _lightController.text.trim(),
+        'soil': _soilController.text.trim(),
+        'minMoistureThreshold': int.parse(_minThresholdController.text),
+        'maxMoistureThreshold': int.parse(_maxThresholdController.text),
+        'autoWateringEnabled': false,
+      });
+      MockData.updateSensor(
+          widget.deviceId, widget.sensorId, 'name', _commonNameController.text.trim());
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Plant information saved!'),
+            backgroundColor: AppColors.good,
+          ),
+        );
+        Navigator.pop(context, true);
+      }
+      return;
+    }
+
     try {
       final plantInfo = PlantInfo(
         identified: true,
@@ -155,10 +189,10 @@ class _PlantIdentificationScreenState
         thresholdsVersion: DateTime.now().millisecondsSinceEpoch, // Timestamp for ESP32
       );
 
-      final ref = FirebaseDatabase.instance.ref('devices/${widget.deviceId}');
-      
+      final ref = FirebaseDatabase.instance
+          .ref('devices/${widget.deviceId}/sensors/${widget.sensorId}');
+
       await ref.update({
-        'deviceName': _commonNameController.text.trim(),
         'plantInfo': plantInfo.toMap(),
       });
 

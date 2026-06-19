@@ -53,6 +53,7 @@ class PlantIdentification {
     };
   }
 }
+// TODO: research if Gemini API is the most ideal (replace with gpt 4.5?)
 
 class GeminiService {
   final String apiKey;
@@ -116,6 +117,7 @@ class GeminiService {
       Guidelines:
       - min_watering_value: Moisture % when plant needs water (typically 25-40)
       - max_watering_value: Moisture % after watering (typically 60-80)
+      - the values should be specific to the identified plant, not generic (e.g. differentiate between a succulent and a fern, as they need different watering levels)
       - If unsure, use: "species": "unsure", "confidence_estimate": 0.0
       - Be concise but helpful
       - Values should be integers as strings
@@ -136,9 +138,9 @@ class GeminiService {
           }
         ],
         'generationConfig': {
-          'temperature': 0.4,
-          'topK': 32,
-          'topP': 1,
+          'temperature': 0.2, // TODO: temperature check if it makes sense 
+          'topK': 32,        // TODO: topK check if it makes sense
+          'topP': 1,          // TODO: topP check if it makes sense
           'maxOutputTokens': 1024,
         }
       };
