@@ -236,9 +236,9 @@ enum MoistureState { critical, warning, healthy, overwatered }
 // One ESP32 device with 1–5 sensor slots
 class PlantDevice {
   final String deviceId;
+  final String? name;
   final String status;
   final int lastSeen;
-  final String? ipAddress;
   final int? rssi;
   final bool wakeRequest;
   final Map<String, SensorSlot> sensors; // keyed by 's0'..'s4'
@@ -246,14 +246,16 @@ class PlantDevice {
 
   PlantDevice({
     required this.deviceId,
+    this.name,
     required this.status,
     required this.lastSeen,
-    this.ipAddress,
     this.rssi,
     this.wakeRequest = false,
     required this.sensors,
     this.numSensors = 1,
   });
+
+  String get displayName => (name != null && name!.isNotEmpty) ? name! : deviceId;
 
   factory PlantDevice.fromMap(String deviceId, Map<dynamic, dynamic> map) {
     final sensorsRaw = map['sensors'];
@@ -265,9 +267,9 @@ class PlantDevice {
     }
     return PlantDevice(
       deviceId: deviceId,
+      name: map['name'] as String?,
       status: map['status'] as String? ?? 'unknown',
       lastSeen: map['lastSeen'] as int? ?? 0,
-      ipAddress: map['ipAddress'] as String?,
       rssi: map['rssi'] as int?,
       wakeRequest: _parseBool(map['wakeRequest']),
       sensors: slots,
@@ -276,9 +278,11 @@ class PlantDevice {
   }
 
   bool get isOffline {
+    if (lastSeen == 0) return true;
+    // Cloud Function writes 'offline' after 3 min of silence — trust it.
     if (status == 'offline') return true;
-    if (status == 'online') return false;
-    return (DateTime.now().millisecondsSinceEpoch - lastSeen) > 300000;
+    // Safety net in case Cloud Function is delayed.
+    return (DateTime.now().millisecondsSinceEpoch - lastSeen) > 25 * 60 * 1000;
   }
 
   // All ports the ESP has declared, filling in empty slots where no data exists yet.

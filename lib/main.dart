@@ -7,6 +7,9 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'services/notification_service.dart';
+import 'widgets/app_drawer.dart';
+import 'widgets/faq_sheet.dart';
 
 import 'screens/plant_identification_screen.dart';
 import 'config.dart';
@@ -641,6 +644,7 @@ void main() async {
 
   if (!kMockMode) {
     await Firebase.initializeApp();
+    await NotificationService.init();
   }
 
   runApp(const SmartPlantMonitorApp());
@@ -667,8 +671,31 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      drawer: const AppDrawer(),
       appBar: AppBar(
         title: const Text('PlantMate'),
+        leading: Semantics(
+          label: 'Open menu',
+          button: true,
+          child: Builder(
+            builder: (ctx) => IconButton(
+              icon: const Icon(Icons.menu),
+              tooltip: 'Menu',
+              onPressed: () => Scaffold.of(ctx).openDrawer(),
+            ),
+          ),
+        ),
+        actions: [
+          Semantics(
+            label: 'Help and frequently asked questions',
+            button: true,
+            child: IconButton(
+              icon: const Icon(Icons.help_outline),
+              tooltip: 'Help & FAQ',
+              onPressed: () => FAQSheet.show(context),
+            ),
+          ),
+        ],
       ),
       body: StreamBuilder<Map<String, dynamic>?>(
         stream: PlantDataService.devicesStream(),
@@ -866,7 +893,7 @@ class DeviceCard extends StatelessWidget {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        device.deviceId,
+                        device.displayName,
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
@@ -1097,8 +1124,13 @@ class DeviceDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(device.deviceId),
+        title: Text(device.displayName),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.edit_outlined),
+            tooltip: 'Rename device',
+            onPressed: () => _showRenameDialog(context, device),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Request sensor update',
@@ -1193,12 +1225,45 @@ class DeviceDetailScreen extends StatelessWidget {
     );
   }
 
+  void _showRenameDialog(BuildContext context, PlantDevice d) {
+    final controller = TextEditingController(text: d.name ?? d.deviceId);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Rename Device'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Device name'),
+          textCapitalization: TextCapitalization.words,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () async {
+              final newName = controller.text.trim();
+              if (newName.isEmpty) return;
+              Navigator.of(ctx).pop();
+              await FirebaseDatabase.instance
+                  .ref('devices/${d.deviceId}/name')
+                  .set(newName);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showDeleteConfirmation(BuildContext context) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Device'),
-        content: Text('Delete "${device.deviceId}" and all its sensor data?'),
+        content: Text('Delete "${device.displayName}" and all its sensor data?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
@@ -1258,7 +1323,7 @@ class _DeviceStatusHeader extends StatelessWidget {
     }
 
     final statusColor = device.isOffline ? AppColors.muted : AppColors.good;
-    final statusLabel = device.isOffline ? 'Offline' : 'Online · sleeping';
+    final statusLabel = device.isOffline ? 'Offline' : 'Sleeping · $lastSeenText';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -1303,12 +1368,6 @@ class _DeviceStatusHeader extends StatelessWidget {
               ],
             ),
           ),
-          // IP shown only when online
-          if (!device.isOffline && device.ipAddress != null)
-            Text(
-              device.ipAddress!,
-              style: const TextStyle(fontSize: 11, color: AppColors.muted),
-            ),
         ],
       ),
     );
@@ -1327,6 +1386,36 @@ class _SensorDetailCard extends StatelessWidget {
     required this.isOffline,
     required this.deviceLastSeen,
   });
+
+  void _confirmRemovePlant(BuildContext context) {
+    final plantName = sensor.plantInfo?.commonName ?? sensor.portLabel;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove plant?'),
+        content: Text(
+          'This will remove "$plantName" from ${sensor.portLabel} and free the slot. '
+          'Sensor readings will be kept.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await FirebaseDatabase.instance
+                  .ref('devices/$deviceId/sensors/${sensor.sensorId}/plantInfo')
+                  .remove();
+            },
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+  }
 
   void _navigateToDetail(BuildContext context) {
     Navigator.push(
@@ -1490,13 +1579,39 @@ class _SensorDetailCard extends StatelessWidget {
                 ),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text('${sensor.temperature}°C',
                         style: const TextStyle(
                             fontSize: 12, color: AppColors.muted)),
                     const SizedBox(height: 4),
-                    Icon(Icons.chevron_right,
-                        color: Colors.grey[300], size: 18),
+                    if (sensor.plantInfo != null)
+                      PopupMenuButton<String>(
+                        icon: Icon(Icons.more_vert,
+                            color: Colors.grey[400], size: 18),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        onSelected: (val) {
+                          if (val == 'remove') _confirmRemovePlant(context);
+                        },
+                        itemBuilder: (_) => [
+                          const PopupMenuItem(
+                            value: 'remove',
+                            child: Row(
+                              children: [
+                                Icon(Icons.delete_outline,
+                                    size: 18, color: Colors.red),
+                                SizedBox(width: 8),
+                                Text('Remove plant',
+                                    style: TextStyle(color: Colors.red)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      )
+                    else
+                      Icon(Icons.chevron_right,
+                          color: Colors.grey[300], size: 18),
                   ],
                 ),
               ],
@@ -1754,6 +1869,9 @@ class _SensorDetailScreenState extends State<SensorDetailScreen> {
           }
 
           // Build "last updated" text from device lastSeen
+          final isOffline = widget.deviceLastSeen == 0 ||
+              (DateTime.now().millisecondsSinceEpoch - widget.deviceLastSeen) >
+                  25 * 60 * 1000;
           String lastUpdatedText = 'Unknown';
           if (widget.deviceLastSeen > 0) {
             final diff = DateTime.now().difference(
@@ -1814,7 +1932,7 @@ class _SensorDetailScreenState extends State<SensorDetailScreen> {
                         Icon(Icons.schedule, size: 13, color: Colors.grey[400]),
                         const SizedBox(width: 4),
                         Text(
-                          'Data from $lastUpdatedText · device sleeping',
+                          isOffline ? 'Last seen $lastUpdatedText' : 'Data from $lastUpdatedText · device sleeping',
                           style: TextStyle(
                               fontSize: 12, color: Colors.grey[400]),
                         ),
@@ -2689,6 +2807,10 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
   final _passwordController = TextEditingController();
   final _deviceNameController = TextEditingController(text: 'My Plant');
 
+  List<String> _scannedNetworks = [];
+  String? _selectedNetwork;
+  bool _isScanning = false;
+
   bool _matchesUuid(String receivedUuid, String expectedFullUuid) {
     receivedUuid = receivedUuid.toLowerCase().replaceAll('-', '');
     expectedFullUuid = expectedFullUuid.toLowerCase().replaceAll('-', '');
@@ -2711,6 +2833,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
   static const String CHAR_UUID_PASS = '00002a25-0000-1000-8000-00805f9b34fb';
   static const String CHAR_UUID_NAME = '00002a29-0000-1000-8000-00805f9b34fb';
   static const String CHAR_UUID_PROV = '00002a26-0000-1000-8000-00805f9b34fb';
+  static const String CHAR_UUID_SCAN = '00002a27-0000-1000-8000-00805f9b34fb';
 
   @override
   void dispose() {
@@ -2718,6 +2841,74 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
     _passwordController.dispose();
     _deviceNameController.dispose();
     super.dispose();
+  }
+
+  Future<void> _scanNetworks() async {
+    setState(() { _isScanning = true; _statusMessage = 'Connecting to scan networks...'; });
+    try {
+      await widget.device.connect(timeout: const Duration(seconds: 15), autoConnect: false);
+      final services = await widget.device.discoverServices();
+      BluetoothService? plantService;
+      for (var s in services) {
+        if (_matchesUuid(s.uuid.toString(), SERVICE_UUID)) { plantService = s; break; }
+      }
+      if (plantService != null) {
+        for (var char in plantService.characteristics) {
+          if (_matchesUuid(char.uuid.toString(), CHAR_UUID_SCAN)) {
+            final data = await char.read();
+            final raw = String.fromCharCodes(data).trim();
+            if (raw.isNotEmpty) {
+              setState(() {
+                _scannedNetworks = raw.split('\n').where((s) => s.trim().isNotEmpty).toList();
+              });
+              if (mounted) _showNetworkPicker();
+            }
+            break;
+          }
+        }
+      }
+      await widget.device.disconnect();
+    } catch (e) {
+      _showError('Scan failed: $e');
+    } finally {
+      setState(() { _isScanning = false; _statusMessage = 'Ready to connect'; });
+    }
+  }
+
+  void _showNetworkPicker() {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('Select Network', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ),
+          Flexible(
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: _scannedNetworks.length,
+              itemBuilder: (_, i) => ListTile(
+                leading: const Icon(Icons.wifi),
+                title: Text(_scannedNetworks[i]),
+                onTap: () {
+                  setState(() {
+                    _selectedNetwork = _scannedNetworks[i];
+                    _ssidController.text = _scannedNetworks[i];
+                  });
+                  Navigator.pop(ctx);
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
   }
 
   Future<void> _provisionDevice() async {
@@ -2870,7 +3061,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
             ),
             const SizedBox(height: 16),
             Text('Device: ${_deviceNameController.text}'),
-            Text('Network: ${_ssidController.text}'),
+            Text('Network: ${_selectedNetwork ?? _ssidController.text}'),
             const SizedBox(height: 16),
             Container(
               padding: const EdgeInsets.all(12),
@@ -2971,17 +3162,26 @@ class _ProvisioningScreenState extends State<ProvisioningScreen> {
 
             const SizedBox(height: 24),
 
-            const Text(
-              'WiFi Network',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('WiFi Network', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                TextButton.icon(
+                  onPressed: (_isScanning || _isConnecting || _isProvisioning) ? null : _scanNetworks,
+                  icon: _isScanning
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.wifi_find, size: 18),
+                  label: Text(_isScanning ? 'Scanning...' : 'Scan'),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             TextField(
               controller: _ssidController,
-              decoration: const InputDecoration(
-                hintText: 'WiFi Network Name',
-                prefixIcon: Icon(Icons.wifi),
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                hintText: _selectedNetwork != null ? _selectedNetwork! : 'Tap Scan or type network name',
+                prefixIcon: const Icon(Icons.wifi),
+                border: const OutlineInputBorder(),
               ),
             ),
 

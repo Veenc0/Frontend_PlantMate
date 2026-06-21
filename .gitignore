@@ -47,3 +47,7 @@ app.*.map.json
 
 
 windows/
+
+# Node / Firebase Functions
+node_modules/
+functions/node_modules/
